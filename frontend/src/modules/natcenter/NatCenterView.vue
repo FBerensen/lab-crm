@@ -111,6 +111,7 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { session, fetchApi } from '../../services/api'
 import { stages, formatTime, statusLabels, valueText, completed, participants } from './stages'
 import AddSamplesDialog from './AddSamplesDialog.vue'
@@ -132,7 +133,8 @@ const filter = ref('all')
 const query = ref('')
 const applied = ref('')
 const loading = ref(false)
-const tab = ref('samples')
+const route = useRoute()
+const tab = ref(route.query.tab === 'stats' && session.value?.natcenter_supervisor ? 'stats' : 'samples')
 const personal = ref(false)
 const verifying = ref(null)
 const history = ref(null)

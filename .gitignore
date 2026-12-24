@@ -30,6 +30,7 @@ venv/
 node_modules/
 .npm-cache/
 frontend/dist/
+/build/windows-demo/
 
 # Служебные файлы приложения
 staticfiles/

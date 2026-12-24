@@ -1,0 +1,210 @@
+"""Автономная проверка LabCRM. Запускается только отдельным процессом."""
+import json
+import mimetypes
+import os
+import secrets
+import sys
+import tempfile
+import threading
+import webbrowser
+from datetime import datetime, time, timedelta
+from http.cookiejar import CookieJar
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler
+from uuid import uuid4
+from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "frontend/dist"
+HOST = "127.0.0.1"
+
+
+def prepare(folder):
+    # Никогда не загружаем настройки, базу, сессии или почту рабочей установки.
+    if "django" in sys.modules:
+        raise RuntimeError("Откройте демоверсию отдельным процессом.")
+    os.environ.update(
+        DJANGO_SETTINGS_MODULE="backend.settings", DJANGO_DEBUG="0", DJANGO_ADMIN_URL="admin/",
+        DJANGO_SECRET_KEY=secrets.token_urlsafe(64), ALLOWED_HOSTS=HOST,
+        COOKIE_SECURE="0", SECURE_SSL_REDIRECT="0", TRUST_PROXY="0", CSRF_TRUSTED_ORIGINS="",
+        USE_POSTGRES="0", USE_SQLITE="1", EMAIL_HOST="", EMAIL_PORT="587", REPORT_RECIPIENTS="",
+        TIME_ZONE="Europe/Moscow",
+    )
+    sys.path.insert(0, str(ROOT / "backend"))
+    import django
+    from django.conf import settings
+
+    settings.DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": folder / "demo.sqlite3"}}
+    settings.MEDIA_ROOT = folder / "media"
+    settings.STATIC_ROOT = folder / "static"
+    settings.STORAGES["staticfiles"]["BACKEND"] = "django.contrib.staticfiles.storage.StaticFilesStorage"
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    settings.SESSION_COOKIE_NAME = "labdemo_" + secrets.token_hex(8)
+    settings.CSRF_COOKIE_NAME = "csrf_" + settings.SESSION_COOKIE_NAME
+    settings.SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+    django.setup()
+    from django.core.management import call_command
+
+    call_command("migrate", interactive=False, verbosity=0)
+    call_command("bootstrap")
+    call_command("collectstatic", interactive=False, verbosity=0)
+    user = populate()
+    call_command("scheduler", natcenter_only=True, once=True)
+    return user
+
+
+def populate():
+    from django.contrib.auth.models import Group, User
+    from django.db import transaction
+    from django.utils import timezone
+    from natcenter.models import NatCenterAccession, NatCenterBatch, NatCenterStageEvent, NatCenterWorkTotal
+    from users.models import Laboratory, LaboratoryMembership
+
+    today = timezone.localdate()
+    with transaction.atomic():
+        lab = Laboratory.objects.get()
+        manager = User.objects.create_user("demo-lead", is_staff=True, first_name="Демо", last_name="Руководитель")
+        manager.groups.add(Group.objects.get(name="Руководители"))
+        team = [User.objects.create_user(name, first_name=first, last_name=last) for name, first, last in (
+            ("demo-anna", "Анна", "Тестова"), ("demo-ivan", "Иван", "Примеров"),
+            ("demo-olga", "Ольга", "Образцова"),
+        )]
+        Group.objects.get(name="Наццентр").user_set.add(*team)
+        for user in [manager, *team]:
+            LaboratoryMembership.objects.create(user=user, laboratory=lab)
+
+        references = [NatCenterAccession.objects.create(
+            crop=crop, crop_key=crop.casefold(), catalog_number=f"DEMO-00{i}",
+            variety=f"Учебный сорт {i}", created_by=manager,
+        ) for i, crop in enumerate(("Пшеница", "Ячмень", "Овёс"), 1)]
+        for i in range(120):
+            day = today - timedelta(days=(i * 13) % 120)
+            ref = references[i % 3]
+            code = f"DEMO-{i+1:03}"
+            batch = NatCenterBatch.objects.create(
+                intake_code=code, intake_key=code.casefold(), crop=ref.crop, registered_by=team[i % 3],
+                accession=ref, extracted_on=None,
+            )
+            stamp = timezone.make_aware(datetime.combine(day, time(10)))
+            NatCenterBatch.objects.filter(pk=batch.pk).update(created_at=stamp)
+            count = 4 if i < 53 else 3 if i < 78 else 2 if i < 94 else 1 if i < 111 else 0
+            for index, stage in enumerate(NatCenterStageEvent.Stage.values):
+                failed = index == 2 and 78 <= i < 85
+                if index >= count and not failed:
+                    continue
+                actor = (index if i % 4 else i) % 3
+                event = NatCenterStageEvent.objects.create(
+                    batch=batch, stage=stage, actor=team[actor], status="failed" if failed else "done",
+                    worked_on=day,
+                )
+                NatCenterStageEvent.objects.filter(pk=event.pk).update(recorded_at=stamp)
+                if i % 5 == 0 and not failed:
+                    event.teammates.add(team[(actor + 1) % 3])
+        volume = NatCenterWorkTotal.objects.create(
+            request_id=uuid4(), worked_on=today.replace(day=1) - timedelta(days=1), stage="fixation",
+            quantity=32, actor=manager, comment="Учебная запись",
+        )
+        volume.participants.add(*team[:2])
+    return manager
+
+
+def application(user, entry):
+    from django.contrib.auth import login
+    from django.core.wsgi import get_wsgi_application
+    from django.http import HttpResponse
+    from django.shortcuts import redirect
+    from django.urls import path, re_path
+    from django.views.decorators.cache import never_cache
+    from django.views.static import serve
+    from backend.urls import urlpatterns
+
+    # Маршрут входа существует только в этом локальном демонстрационном процессе.
+    @never_cache
+    def enter(request):
+        login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        return redirect("/natcenter?tab=stats")
+
+    page = (DIST / "index.html").read_text(encoding="utf-8").replace('<div id="app">', (
+        '<div style="background:#fff0c7;color:#583509;text-align:center;padding:9px;font-size:14px">'
+        '<b>Демоверсия</b> · Данные вымышлены. При закрытии программы изменения сбросятся.</div>'
+        '<div id="app">'
+    ))
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/css", ".css")
+    urlpatterns.insert(0, path(entry, enter))
+    urlpatterns.insert(1, path("assets/<path:path>", serve, {"document_root": DIST / "assets"}))
+    urlpatterns.insert(2, path("", lambda request: HttpResponse(page)))
+    urlpatterns.append(re_path(r"^[\w-]+/?$", lambda request: HttpResponse(page)))
+    return get_wsgi_application()
+
+
+class LocalServer(ThreadingMixIn, WSGIServer):
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            from django.db import connections
+            connections.close_all()
+
+
+class LocalHandler(WSGIRequestHandler):
+    def log_message(self, fmt, *args):
+        # Не записываем локальный адрес входа в журналы.
+        pass
+
+
+def check(base, entry):
+    client = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+
+    def get(url):
+        with client.open(base + url, timeout=15) as result:
+            return result.read()
+
+    assert not json.loads(get("api/session/"))["authenticated"]
+    assert "Демоверсия" in get(entry).decode()
+    assert json.loads(get("api/session/"))["natcenter_supervisor"]
+    assert json.loads(get("api/natcenter/goals/"))["target"] == 1000
+    assert json.loads(get("api/natcenter/stats/samples/?filter=counts"))["counts"]["complete"] == 53
+    assert len(json.loads(get("api/natcenter/stats/"))["rows"]) == 3
+    assert json.loads(get("api/natcenter/notifications/"))["unread"] == 1
+    assert get("static/admin/css/base.css")
+    assert get("assets/" + next((DIST / "assets").glob("index-*.js")).name)
+    print("OK: demo login, static files, 120 samples, 53 completed, goal and monthly report.")
+
+
+def main():
+    if not (DIST / "index.html").is_file():
+        raise SystemExit("Не найден интерфейс. Извлеките весь архив и запустите Demo.bat.")
+    check_only = sys.argv[1:] == ["--check"]
+    print("LabCRM · Готовим учебную базу. Подождите несколько секунд…", flush=True)
+    with tempfile.TemporaryDirectory(prefix="labcrm-demo-") as folder:
+        try:
+            user = prepare(Path(folder))
+            entry = "preview/" + secrets.token_urlsafe(32) + "/"
+            app = application(user, entry)
+            with make_server(HOST, 0, app, server_class=LocalServer, handler_class=LocalHandler) as server:
+                base = f"http://{HOST}:{server.server_port}/"
+                if check_only:
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    try:
+                        check(base, entry)
+                    finally:
+                        server.shutdown()
+                        thread.join()
+                else:
+                    print("Оставьте это окно открытым. Для остановки нажмите Ctrl+C.")
+                    print("Если браузер не открылся, скопируйте этот адрес в адресную строку.\n" + base + entry, flush=True)
+                    webbrowser.open(base + entry)
+                    server.serve_forever()
+        except KeyboardInterrupt:
+            print("Демоверсия остановлена.")
+        finally:
+            if "django.db" in sys.modules:
+                from django.db import connections
+                connections.close_all()
+
+
+if __name__ == "__main__":
+    main()

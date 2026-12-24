@@ -58,3 +58,33 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  windows-demo:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: demo/requirements.txt
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: python demo/package.py
+      - name: Test the portable Windows launcher
+        shell: cmd
+        run: call build\windows-demo\Demo.bat --check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LabCRM-Windows-x64
+          path: build/windows-demo/
+          if-no-files-found: error
+          retention-days: 30
