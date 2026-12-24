@@ -1,0 +1,35 @@
+header, .bar, .dates, .cards, .pager { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+header { justify-content: space-between; margin-bottom: 16px; }
+h2 { font-size: 21px; margin: 0; }
+strong, td, th { font-variant-numeric: tabular-nums; }
+label, small { color: #435568; font-size: 13px; }
+label { display: grid; gap: 6px; font-weight: 600; }
+button, input { font: inherit; font-size: 14px; cursor: pointer; }
+button:not(.primary), input {
+  color: #102537; background: white; border: 1px solid #bacbd4; border-radius: 8px; padding: 10px 12px; min-width: 0;
+}
+button:disabled { opacity: .6; cursor: default; }
+button:hover:not(.primary):enabled { border-color: #31867c; color: #08695e; }
+.bar { justify-content: space-between; margin-bottom: 18px; }
+.dates { align-items: end; }
+.dates button, input { height: 40px; box-sizing: border-box; }
+.cards { gap: 10px; align-items: stretch; margin-bottom: 20px; }
+.cards div { background: white; border: 1px solid #d5e0e5; border-radius: 12px; padding: 16px; flex: 1 1 120px; }
+.cards span { display: block; font-size: 13px; color: #435568; }
+.cards strong { display: block; margin-top: 6px; font-size: 25px; color: #08695e; }
+p { line-height: 1.5; color: #475569; font-size: 14px; margin: 6px 0 16px; }
+h3 { margin-bottom: 8px; }
+table { margin-top: 12px; }
+th, td { padding: 12px 9px; font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+th:first-child, td:first-child { text-align: left; min-width: 125px; }
+th { font-weight: 600; overflow-wrap: normal; }
+tfoot { font-weight: 600; color: #08695e; background: #e7f7f1; }
+td small { display: block; margin-top: 4px; }
+.pager { justify-content: flex-end; font-size: 14px; margin-top: 12px; }
+@media (max-width: 600px) {
+  .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cards div { padding: 12px; }
+  .cards strong { font-size: 21px; }
+  .dates label, .dates input { width: 100%; min-width: 0; }
+}

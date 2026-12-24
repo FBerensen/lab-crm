@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { loadSession, session } from '../services/api'
 
 export const modules = [
   { path: '/documents', name: 'documents', component: () => import('../modules/registry/DocumentsView.vue'), meta: { title: 'Протоколы по маркерам' } },
@@ -22,6 +23,12 @@ const router = createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ],
   scrollBehavior: () => ({ top: 0 })
+})
+router.beforeEach(async to => {
+  if (!session.value) await loadSession()
+  if (session.value?.natcenter_only && to.name !== 'natcenter') {
+    return { name: 'natcenter', replace: true }
+  }
 })
 router.afterEach(to => { document.title = `${to.meta.title} · LabCRM` })
 export default router

@@ -1,0 +1,42 @@
+{% extends "lab/auth_base.html" %}
+{% block title %}Регистрация в LabCRM{% endblock %}
+{% block layout %}registration{% endblock %}
+{% block content %}
+  {% if sent %}
+    <h1>Заявка отправлена</h1>
+    <p role="status">Вы сможете войти, когда администратор подтвердит лабораторию и назначит вам доступ.</p>
+  {% elif not available %}
+    <h1>Регистрация пока закрыта</h1>
+    <p>Сейчас нет лабораторий, открытых для регистрации. Обратитесь к администратору CRM.</p>
+  {% else %}
+    <h1>Регистрация в LabCRM</h1>
+    <p>Выберите свою лабораторию, чтобы отмечать совместную работу с коллегами. Заявку проверит администратор.</p>
+    <form method="post" action="{% url 'lab_register' %}">
+      {% csrf_token %}
+      {{ form.non_field_errors }}
+      <div class="fields">
+        {% for field in form %}
+          <div{% if field.name == 'laboratory' or field.name == 'username' %} class="wide"{% endif %}>
+            {% if field.name == 'laboratory' %}
+              <fieldset>
+                <legend>Выберите лабораторию</legend>
+                <div class="laboratories">
+                  {% for option in field %}
+                    <label>{{ option.tag }} <span>{{ option.choice_label }}</span></label>
+                  {% endfor %}
+                </div>
+              </fieldset>
+            {% else %}
+              <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+            {% endif %}
+            {{ field.errors }}
+          </div>
+        {% endfor %}
+      </div>
+      <small id="id_password1_helptext">Не менее 12 символов. Используйте пароль, который отличается от имени и логина и состоит не только из цифр.</small>
+      <button type="submit">Отправить заявку</button>
+    </form>
+  {% endif %}
+  <footer><a href="{% url 'lab_login' %}">Вернуться ко входу</a></footer>
+{% endblock %}

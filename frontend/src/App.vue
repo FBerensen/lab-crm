@@ -8,12 +8,17 @@
                 @click="menuOpen = !menuOpen">{{ menuOpen ? 'Закрыть' : 'Меню' }}</button>
       </div>
       <div id="sections" class="sections" :class="{ open: menuOpen }">
+        <div v-if="session.laboratory" class="lab-name">
+          <span>Лаборатория</span>{{ session.laboratory }}
+        </div>
+        <a v-else-if="session.account_url" class="lab-name" :href="session.account_url">Назначить себе лабораторию ↗</a>
         <nav aria-label="Разделы лаборатории">
-          <router-link v-for="item in modules" :key="item.name" :to="item.path"
+          <router-link v-for="item in visibleModules" :key="item.name" :to="item.path"
                        @click="menuOpen = false">{{ item.meta.title }}</router-link>
         </nav>
         <div class="account">
-          <a :href="session.admin_url">Администрирование ↗</a>
+          <a v-if="session.laboratories_url" class="manage-labs" :href="session.laboratories_url">Лаборатории и заявки ↗</a>
+          <a v-if="session.admin_url" :href="session.admin_url">Администрирование ↗</a>
           <form method="post" :action="session.logout_url">
             <input type="hidden" name="csrfmiddlewaretoken" :value="session.csrf_token" />
             <input type="hidden" name="next" value="/" />
@@ -35,12 +40,13 @@
       <div class="brand"><span class="brand-icon" aria-hidden="true">L</span> LabCRM</div>
       <h1>Лабораторная CRM</h1>
       <template v-if="session">
-        <p>Для доступа к журналам и записям войдите под своей учётной записью сотрудника.</p>
+        <p>Войдите под своей учётной записью. Доступные разделы зависят от вашей роли.</p>
         <a class="primary" :href="loginUrl">Войти в систему <span aria-hidden="true">→</span></a>
+        <a class="register" :href="session.registration_url || '/api/register/'">Зарегистрироваться</a>
       </template>
       <template v-else-if="loadError">
         <p role="alert" class="error">{{ loadError }}</p>
-        <button class="primary" @click="loadSession">Повторить</button>
+        <button class="primary" @click="reloadPage">Повторить</button>
       </template>
       <p v-else role="status">Проверяем доступ…</p>
     </section>
@@ -48,20 +54,22 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { modules } from './router'
-import { loadError, loadSession, session } from './services/api'
+import { loadError, session } from './services/api'
 
 const route = useRoute()
 const menuOpen = ref(false)
+const visibleModules = computed(() => session.value?.natcenter_only
+  ? modules.filter(item => item.name === 'natcenter')
+  : modules)
 const loginUrl = computed(() => `${session.value.login_url}?next=${encodeURIComponent(route.fullPath)}`)
 const reloadPage = () => window.location.reload()
 watch(() => route.path, () => {
   menuOpen.value = false
-  loadError.value = ''
+  if (session.value) loadError.value = ''
 })
-onMounted(loadSession)
 </script>
 
 <style>
@@ -73,6 +81,10 @@ onMounted(loadSession)
   border-radius: 10px 10px 3px 10px; background: #68e0ca; font-weight: 850;
 }
 .sections { display: flex; flex-direction: column; min-height: calc(100vh - 100px); }
+.lab-name { display: grid; gap: 4px; margin: 20px 10px 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.lab-name span { color: #96f4d9; font-size: 12px; }
+.sidebar .manage-labs { display: block; margin-bottom: 10px; }
+.welcome .register { display: block; color: #08695e; font-size: 14px; font-weight: 600; margin-top: 20px; text-underline-offset: 3px; }
 .sidebar nav { display: grid; gap: 3px; margin: 28px 0; }
 .sidebar a, .sidebar button {
   color: #d3e2ed; font-size: 14px; font-weight: 500; text-decoration: none; line-height: 1.4;

@@ -1399,3 +1399,6 @@ _install_natcenter(admin.site)
 
 from knowledge.admin import install as _install_knowledge
 _install_knowledge(admin.site)
+
+from users.admin import install as _install_laboratories
+_install_laboratories(admin.site)

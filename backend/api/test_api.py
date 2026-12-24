@@ -2,6 +2,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -12,6 +13,16 @@ from equipment.models import Instrument, InstrumentBooking
 from lab.models import SourceBlock
 
 
+POST_ONLY = {
+    "api_assays_calc_ta", "api_assays_calc_mix", "marker_review", "natcenter_import", "natcenter_stage", "natcenter_lookup", "natcenter_verify",
+}
+READ_WRITE = {"api_equipment", "api_assays", "marker_documents", "natcenter_samples", "natcenter_totals"}
+NATCENTER_JOURNAL = {
+    "natcenter_samples", "natcenter_stage", "natcenter_import", "natcenter_template", "natcenter_history",
+    "natcenter_totals", "natcenter_team", "natcenter_personal", "natcenter_lookup",
+}
+
+
 class ApiTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -19,6 +30,8 @@ class ApiTests(TestCase):
         cls.other = User.objects.create_user(username="other", is_staff=True)
         cls.employee = User.objects.create_user(username="employee", is_staff=True)
         cls.visitor = User.objects.create_user(username="visitor")
+        cls.member = User.objects.create_user(username="natcenter_member")
+        cls.member.groups.add(Group.objects.get_or_create(name="Наццентр")[0])
         cls.instrument = Instrument.objects.create(name="Тест", code="DEMO-01")
 
     def booking(self):
@@ -31,21 +44,21 @@ class ApiTests(TestCase):
             "purpose": "Проверка",
         }
 
-    def test_staff_required_for_all_data_endpoints(self):
-        for user, status in ((None, 401), (self.visitor, 403)):
+    def test_data_endpoints_deny_access_outside_assigned_roles(self):
+        for user, status in ((None, 401), (self.visitor, 403), (self.member, 403)):
             if user:
                 self.client.force_login(user)
-            self.assertFalse(self.client.get("/api/session/").json()["authenticated"])
+            self.assertEqual(self.client.get("/api/session/").json()["authenticated"], user == self.member)
             for pattern in urlpatterns:
-                if pattern.name == "api_session":
+                if pattern.name == "api_session" or (user == self.member and pattern.name in NATCENTER_JOURNAL):
                     continue
                 url = reverse(pattern.name, args=[1] if pattern.name == "marker_download" else None)
                 with self.subTest(user=user, url=url):
-                    if "/calc-" not in url and pattern.name != "marker_review":
+                    if pattern.name not in POST_ONLY:
                         response = self.client.get(url)
                         self.assertEqual(response.status_code, status)
                         self.assertNotIn("Access-Control-Allow-Origin", response)
-                    if url in ("/api/equipment/", "/api/assays/", "/api/documents/", "/api/documents/review/") or "/calc-" in url:
+                    if pattern.name in POST_ONLY | READ_WRITE:
                         response = self.client.post(url, {}, content_type="application/json")
                         self.assertEqual(response.status_code, status)
         self.assertFalse(InstrumentBooking.objects.exists())
@@ -86,18 +99,21 @@ class ApiTests(TestCase):
         self.assertEqual(self.client.post("/api/equipment/", {}).status_code, 415)
         self.assertFalse(InstrumentBooking.objects.exists())
 
-    def test_every_read_endpoint_returns_json_for_staff(self):
+    def test_read_endpoints_for_staff(self):
         self.client.force_login(self.employee)
         for pattern in urlpatterns:
-            if pattern.name in ("marker_review", "marker_download"):
+            if pattern.name in POST_ONLY or pattern.name == "marker_download":
                 continue
             url = reverse(pattern.name)
-            if "/calc-" in url:
-                continue
             with self.subTest(url=url):
                 response = self.client.get(url)
-                self.assertEqual(response.status_code, 200)
-                self.assertIsInstance(response.json(), dict)
+                # История требует идентификатор записи, а шаблон выдаётся файлом.
+                expected = {"natcenter_history": 400, "natcenter_stats": 403}
+                self.assertEqual(response.status_code, expected.get(pattern.name, 200))
+                if pattern.name == "natcenter_template":
+                    self.assertIn("attachment", response["Content-Disposition"])
+                else:
+                    self.assertIsInstance(response.json(), dict)
                 self.assertIn("no-store", response["Cache-Control"])
 
     def test_blocks_use_original_author_and_bounded_queries(self):

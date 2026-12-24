@@ -15,7 +15,7 @@ GROUPS = (
         'Preparation', 'PreparationDraftSelection', 'Autoclaving',
     )),
     ('lab_knowledge', 'База знаний и лайфхаки', ('KnowledgeArticle',)),
-    ('lab_reference', 'Справочники и управление', ('ProductCategory', 'Audit')),
+    ('lab_reference', 'Справочники и управление', ('Laboratory', 'ProductCategory', 'Audit')),
 )
 
 

@@ -1,9 +1,11 @@
-"""Доступ к API по штатной сессии сотрудников Django Admin."""
+"""Сессия Django и разграничение доступа к разделам LabCRM."""
 import json
 from decimal import InvalidOperation
 from functools import wraps
 
 from django.contrib import admin
+from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.views import LoginView
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
@@ -12,19 +14,56 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
+from users.models import LaboratoryMembership
+
+
+def has_natcenter_access(user):
+    return user.is_active and user.is_authenticated and user.groups.filter(name="Наццентр").exists()
+
+
+class LabLoginForm(AuthenticationForm):
+    def confirm_login_allowed(self, user):
+        super().confirm_login_allowed(user)
+        if not user.is_staff and not has_natcenter_access(user):
+            raise self.get_invalid_login_error()
+
+
+class LabLoginView(LoginView):
+    authentication_form = LabLoginForm
+    template_name = "lab/login.html"
+    next_page = "/"
+
+    def get_success_url(self):
+        if not self.request.user.is_staff:
+            return "/natcenter"
+        return super().get_success_url()
+
 
 @never_cache
 @require_GET
 def session(request):
-    allowed = admin.site.has_permission(request)
-    data = {"authenticated": allowed, "login_url": reverse("admin:login")}
-    if allowed:
+    staff = admin.site.has_permission(request)
+    natcenter_only = not staff and has_natcenter_access(request.user)
+    data = {
+        "authenticated": staff or natcenter_only,
+        "natcenter_only": natcenter_only,
+        "login_url": reverse("lab_login"),
+        "registration_url": reverse("lab_register"),
+    }
+    if data["authenticated"]:
         data.update(
             username=request.user.get_username(),
+            laboratory=LaboratoryMembership.objects.filter(
+                user=request.user, pending=False,
+            ).values_list("laboratory__name", flat=True).first(),
             csrf_token=get_token(request),
-            admin_url=reverse("admin:index"),
-            logout_url=reverse("admin:logout"),
+            logout_url=reverse("admin:logout" if staff else "lab_logout"),
         )
+    if staff:
+        data["admin_url"] = reverse("admin:index")
+        if request.user.is_superuser:
+            data["laboratories_url"] = reverse("admin:lab_laboratory_changelist")
+            data["account_url"] = reverse("admin:auth_user_change", args=[request.user.pk])
     return JsonResponse(data)
 
 
@@ -37,8 +76,8 @@ def csrf_failure(request, reason=""):
     return django_csrf_failure(request, reason=reason)
 
 
-def staff_api(*methods, multipart=False):
-    """Проверить сессию до чтения данных. Для POST передать объект JSON."""
+def staff_api(*methods, multipart=False, natcenter=False):
+    """Доступ сотрудников. Отдельные маршруты журнала доступны также группе «Наццентр»."""
     def decorate(view):
         @never_cache
         @require_http_methods(methods)
@@ -46,7 +85,7 @@ def staff_api(*methods, multipart=False):
         def wrapper(request, **kwargs):
             if not request.user.is_authenticated:
                 return JsonResponse({"error": "Войдите в систему."}, status=401)
-            if not admin.site.has_permission(request):
+            if not admin.site.has_permission(request) and not (natcenter and has_natcenter_access(request.user)):
                 return JsonResponse({"error": "Требуется доступ сотрудника.", "code": "staff_required"}, status=403)
             if request.method != "POST":
                 return view(request, **kwargs)

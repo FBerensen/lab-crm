@@ -23,7 +23,10 @@ async function request(endpoint, options = {}) {
     }
   }
   if (!response.ok || !data) {
-    throw new Error(data?.error || 'Сервер не смог обработать запрос. Попробуйте ещё раз.')
+    const error = new Error(data?.error || 'Сервер не смог обработать запрос. Попробуйте ещё раз.')
+    error.status = response.status
+    error.data = data
+    throw error
   }
   return data
 }

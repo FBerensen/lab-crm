@@ -1,8 +1,11 @@
 import os
 from django.contrib import admin
+from django.contrib.auth.views import LogoutView
 from django.shortcuts import redirect
 from django.urls import include, path
 from api import views as api_views
+from api.access import LabLoginView
+from users.registration import register
 
 ADMIN_URL = os.getenv("DJANGO_ADMIN_URL", "admin/").lstrip("/")
 if not ADMIN_URL.endswith("/"):
@@ -10,6 +13,9 @@ if not ADMIN_URL.endswith("/"):
 
 urlpatterns = [
     path("healthz/", api_views.healthz_view, name="healthz"),
+    path("api/register/", register, name="lab_register"),
+    path("api/login/", LabLoginView.as_view(), name="lab_login"),
+    path("api/logout/", LogoutView.as_view(next_page="/"), name="lab_logout"),
     path("api/", include("api.urls")),
     path("", lambda request: redirect(f"/{ADMIN_URL}")),
     path(ADMIN_URL, admin.site.urls),

@@ -29,7 +29,7 @@ from assays.services import (
     export_assay_to_author_folder,
 )
 from equipment.models import Instrument, InstrumentBooking
-from natcenter.models import NatCenterBatch, NatCenterAliquot
+from natcenter.models import NatCenterBatch, NatCenterAliquot, NatCenterStageEvent
 from knowledge.models import KnowledgeArticle
 
 
@@ -500,10 +500,23 @@ def api_equipment(request, body=None):
     })
 
 
+def _extraction_team(batch):
+    if not batch.extraction_marks:
+        return batch.extracted_by.username
+    mark = batch.extraction_marks[0]
+    names = [u.username for u in mark.teammates.all()]
+    if mark.actor_participated:
+        names.append(mark.actor.username)
+    return ", ".join(sorted(names))
+
+
 @staff_api("GET")
 def api_natcenter(request):
-    qs = NatCenterBatch.objects.select_related("sample", "extracted_by").prefetch_related(
-        Prefetch("aliquots", queryset=NatCenterAliquot.objects.select_related("storage_place", "source_block"))
+    qs = NatCenterBatch.objects.filter(extracted_on__isnull=False).select_related("sample", "extracted_by", "accession").prefetch_related(
+        Prefetch("aliquots", queryset=NatCenterAliquot.objects.select_related("storage_place", "source_block")),
+        Prefetch("events", queryset=NatCenterStageEvent.objects.filter(
+            stage="extraction", status="done", current=True,
+        ).select_related("actor").prefetch_related("teammates"), to_attr="extraction_marks"),
     )
     status = request.GET.get("status", "")
     if status:
@@ -512,7 +525,7 @@ def api_natcenter(request):
     if query:
         qs = qs.annotate(sample_code=Concat("sample__series", Value(" №"), "sample__number"))
         fields = (
-            "crop", "sample_code", "extraction_method", "extracted_by__username",
+            "crop", "sample_code", "intake_code", "accession__variety", "accession__catalog_number", "extraction_method", "extracted_by__username",
             "aliquots__storage_place__name", "aliquots__source_block__name",
             "aliquots__label", "aliquots__well_position",
         )
@@ -531,10 +544,12 @@ def api_natcenter(request):
         {
             "id": b.pk,
             "crop": b.crop,
-            "sample": b.sample.code,
-            "extraction_method": b.extraction_method,
+            "sample": b.display_code,
+            "catalog_number": b.accession.catalog_number if b.accession_id else "",
+            "variety": b.accession.variety if b.accession_id else "",
+            "extraction_method": b.extraction_method or "—",
             "extracted_on": b.extracted_on.isoformat(),
-            "extracted_by": b.extracted_by.username,
+            "extracted_by": _extraction_team(b),
             "concentration_ng_ul": str(b.concentration_ng_ul) if b.concentration_ng_ul is not None else "—",
             "ratio_260_280": str(b.ratio_260_280) if b.ratio_260_280 is not None else "—",
             "ratio_260_230": str(b.ratio_260_230) if b.ratio_260_230 is not None else "—",
