@@ -5,13 +5,14 @@
         <span class="brand-icon" aria-hidden="true">L</span>
         LabCRM
         <button class="menu-button" :aria-expanded="menuOpen" aria-controls="sections"
-                @click="menuOpen = !menuOpen">{{ menuOpen ? 'Закрыть' : 'Меню' }}</button>
+                @click="menuOpen = !menuOpen">{{ menuOpen ? 'Закрыть' : 'Меню' }}<span v-if="unread && !menuOpen"> · {{ unread }}</span></button>
       </div>
       <div id="sections" class="sections" :class="{ open: menuOpen }">
         <div v-if="session.laboratory" class="lab-name">
           <span>Лаборатория</span>{{ session.laboratory }}
         </div>
         <a v-else-if="session.account_url" class="lab-name" :href="session.account_url">Назначить себе лабораторию ↗</a>
+        <ReportInbox v-if="session.natcenter_supervisor" @unread="unread = $event" />
         <nav aria-label="Разделы лаборатории">
           <router-link v-for="item in visibleModules" :key="item.name" :to="item.path"
                        @click="menuOpen = false">{{ item.meta.title }}</router-link>
@@ -54,11 +55,13 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { modules } from './router'
 import { loadError, session } from './services/api'
 
+const ReportInbox = defineAsyncComponent(() => import('./modules/natcenter/ReportInbox.vue'))
+const unread = ref(0)
 const route = useRoute()
 const menuOpen = ref(false)
 const visibleModules = computed(() => session.value?.natcenter_only

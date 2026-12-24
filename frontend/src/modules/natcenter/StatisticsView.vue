@@ -4,100 +4,89 @@
       <h2>Статистика Наццентра</h2>
       <small v-if="data">Часовой пояс · {{ data.timezone }}</small>
     </header>
-    <div class="bar"><ReportPeriod :loading="loading" @change="load" /></div>
-    <p v-if="loading" role="status">Загружаем сводку…</p>
-    <template v-if="data && totals">
-      <div class="cards">
-        <div><span>Новые образцы</span><strong>{{ data.totals.registered }}</strong></div>
-        <div><span>Образцы с выполненными этапами</span><strong>{{ data.totals.samples }}</strong></div>
-        <div><span>Этапы по карточкам</span><strong>{{ data.totals.done }}</strong></div>
-        <div><span>Из них в команде</span><strong>{{ data.totals.team }}</strong></div>
-        <div><span>Человеко-дни</span><strong>{{ data.totals.work_days }}</strong></div>
+    <AnnualGoal />
+    <ProgressOverview v-if="progress" :progress="progress" @select="selection = $event" />
+    <div class="period">
+      <div>
+        <h2>Работа за период</h2>
+        <small v-if="data" aria-live="polite">{{ periodLabel(period) }}</small>
       </div>
-      <section class="card">
-        <h3>Общий объём без кодов образцов</h3>
-        <p>Одна запись учитывается один раз на всю группу. Эти количества показаны отдельно от отметок в карточках.</p>
-        <TeamTable :teams="totals.teams" label="Объём по составу группы" />
-        <p v-if="totals.teams.length" class="total">Всего по записям без кодов — {{ totals.totals.done }}</p>
+      <ReportPeriod :loading="loading" @change="load" />
+    </div>
+    <p v-if="loading" role="status">Загружаем сводку…</p>
+    <template v-if="data && totals && progress">
+      <div class="cards">
+        <div><span>Новые образцы</span><strong>{{ number(data.totals.registered) }}</strong></div>
+        <div><span>С выполненными этапами</span><strong>{{ number(data.totals.samples) }}</strong></div>
+        <button class="finished" :disabled="!progress.counts.finished || loading"
+                @click="selection = { filter: 'finished', title: 'Полностью завершены' }">
+          <span>Полностью завершены <span v-if="progress.counts.finished" aria-hidden="true">↗</span></span>
+          <strong>{{ number(progress.counts.finished) }}</strong>
+        </button>
+        <div><span>Этапы по карточкам</span><strong>{{ number(data.totals.done) }}</strong></div>
+        <div><span>Человеко-дни</span><strong>{{ number(data.totals.work_days) }}</strong></div>
+      </div>
+      <section class="card output">
+        <h3>Выполненные этапы</h3>
+        <div class="volumes">
+          <div v-for="s in stages" :key="s.id">
+            <strong>{{ s.title }}</strong>
+            <div class="line"><i :style="{width: share(data.totals[s.id], maximum) + '%' }"></i></div>
+            <span>По карточкам <b>{{ number(data.totals[s.id]) }}</b></span>
+            <span>Без кодов <b>{{ number(totals.totals[s.id]) }}</b></span>
+          </div>
+        </div>
+        <p>График показывает этапы по карточкам. Объёмы без кодов указаны отдельно, поскольку одни и те же образцы могут встречаться в обоих журналах.</p>
       </section>
+      <StaffContribution :rows="data.rows" :totals="data.totals" :period="period" />
       <section class="card">
-        <h3>Командные этапы по карточкам</h3>
-        <p>Учитывается состав исполнителей. Сотрудник, который только внёс запись, в список исполнителей не входит.</p>
+        <h3>Командные этапы по карточкам · {{ number(data.totals.team) }}</h3>
+        <p>Каждый этап учтён один раз. В составе команды указаны только исполнители.</p>
         <TeamTable :teams="data.teams" label="Командные этапы" />
       </section>
-      <section class="card staff">
-        <h3>Участие сотрудников</h3>
-        <p>В столбце «Дни» каждая дата работы засчитывается сотруднику один раз, даже если его указали в нескольких командах и он сам добавил отметку. Учитываются выполненные этапы и действующие общие записи. В итоге отдела показана сумма дней всех исполнителей.</p>
-        <table v-if="data.rows.length" class="entries" aria-label="Участие сотрудников">
-          <thead>
-            <tr>
-              <th scope="col">Сотрудник</th>
-              <th v-for="column in columns" :key="column.id" scope="col">{{ column.title }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="person in data.rows" :key="person.id">
-              <th scope="row">
-                <strong>{{ person.name || person.username }}</strong>
-                <small v-if="person.name">{{ person.username }}</small>
-              </th>
-              <td v-for="column in columns" :key="column.id" :class="column.id">
-                <span class="phone-label" aria-hidden="true">{{ column.title }}</span>
-                {{ metric(person, column.id) }}
-              </td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <tr>
-              <th scope="row">Итого по отделу</th>
-              <td v-for="column in columns" :key="column.id" :class="column.id">
-                <span class="phone-label" aria-hidden="true">{{ column.title }}</span>
-                {{ metric(data.totals, column.id) }}
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-        <p v-else>За выбранный период записей нет.</p>
-        <small>Числа по этапам относятся к карточкам образцов. Этап учитывается по дате работы у каждого исполнителя, а в итоге отдела — один раз. Объёмы из общих записей показаны отдельно.</small>
+      <section class="card">
+        <h3>Общий объём без кодов образцов</h3>
+        <p>Каждая запись учтена один раз на всю группу.</p>
+        <TeamTable :teams="totals.teams" label="Объём по составу группы" />
+        <p v-if="totals.teams.length" class="total">Всего по записям без кодов — {{ number(totals.totals.done) }}</p>
       </section>
+      <SampleStatsDialog v-if="selection" :selection="selection" :period="period" @close="selection = null" />
     </template>
   </section>
 </template>
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { fetchApi } from '../../services/api'
 import { stages } from './stages'
+import { number, share, periodLabel } from './insights'
 import ReportPeriod from './ReportPeriod.vue'
+import AnnualGoal from './AnnualGoal.vue'
 import TeamTable from './TeamTable.vue'
-
-const columns = [
-  { id: 'work_days', title: 'Дни' },
-  { id: 'registered', title: 'Добавлено' },
-  ...stages,
-  { id: 'solo', title: 'Лично' },
-  { id: 'team', title: 'В команде' },
-  { id: 'failed', title: 'Не удалось' },
-  { id: 'removed', title: 'Снято' }
-]
-
-function metric(counts, key) {
-  return key === 'solo' ? counts.done - counts.team : counts[key]
-}
+import ProgressOverview from './ProgressOverview.vue'
+import SampleStatsDialog from './SampleStatsDialog.vue'
+import StaffContribution from './StaffContribution.vue'
 
 const loading = ref(false)
 const data = ref(null)
 const totals = ref(null)
+const progress = ref(null)
+const selection = ref(null)
+const period = computed(() => ({ start: data.value.start, end: data.value.end }))
+const maximum = computed(() => Math.max(...stages.map(s => data.value.totals[s.id])))
 
-async function load(period = {}) {
+async function load(dates = {}) {
+  if (loading.value) return
   loading.value = true
-  const query = new URLSearchParams(period)
+  const query = new URLSearchParams(dates)
   try {
-    const [stats, work] = await Promise.all([
+    const [stats, work, current] = await Promise.all([
       fetchApi('/api/natcenter/stats/?' + query),
-      fetchApi('/api/natcenter/summary-work/?' + query)
+      fetchApi('/api/natcenter/summary-work/?' + query),
+      fetchApi('/api/natcenter/stats/samples/?filter=counts&' + query)
     ])
     data.value = stats
     totals.value = work
+    progress.value = current
   } catch {
     // Ошибка загрузки отображается в общей панели приложения.
   } finally {
@@ -108,36 +97,31 @@ onMounted(load)
 </script>
 <style scoped>
 @import './reports.css';
-.cards div { display: flex; flex-direction: column; justify-content: space-between; }
-.total, .work_days { color: #08695e; font-weight: 600; }
-.total { margin: 16px 0 0; }
-.staff { container-type: inline-size; }
-.entries { margin-bottom: 12px; }
-.entries th, .entries td { padding: 12px 7px; }
-.entries th { font-size: 12px; }
-.entries th[scope="row"] { font-size: 13px; overflow-wrap: anywhere; color: inherit; background: inherit; }
-.entries th small { display: block; font-weight: 400; margin-top: 3px; }
-.phone-label { display: none; }
+.period { margin: 28px 0 16px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.period h2 { margin-bottom: 6px; }
+.cards div, button.finished { display: flex; flex-direction: column; justify-content: space-between; }
+button.finished { flex: 1 1 120px; border: 1px solid #a1d9cd; border-radius: 12px; padding: 16px; text-align: left; background: #e6f5f1; }
+button.finished:hover:enabled { background: #d3efe9; }
+button.finished:disabled { opacity: 1; }
+.finished span span { display: inline; }
+.volumes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin-top: 16px; }
+.volumes strong { font-size: 14px; }
+.volumes span { display: flex; align-items: center; justify-content: space-between; color: #435568; font-size: 13px; margin: 6px 0; gap: 6px; }
+.line { height: 8px; border-radius: 5px; background: #e6edf4; margin: 12px 0; }
+.line i { display: block; height: 100%; background: #5485d4; border-radius: inherit; }
+.output p { font-size: 13px; margin: 12px 0 0; }
+.total { color: #08695e; font-weight: 600; margin: 16px 0 0; }
+@media (max-width: 1050px) {
+  .volumes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 600px) {
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  button.finished { padding: 12px; }
   .cards div:last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; }
   .cards div:last-child strong { margin-top: 0; }
 }
-@container (max-width: 930px) {
-  .entries, .entries tfoot { display: block; }
-  .entries thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .entries tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 12px; }
-  .entries tr {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px;
-    padding: 10px; border: 1px solid #d5e0e5; border-radius: 10px;
-  }
-  .entries th[scope="row"] { padding: 0 0 7px; grid-column: 1 / -1; min-width: 0; }
-  .entries th small { display: inline; margin-left: 6px; font-size: 12px; }
-  .entries td {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 4px; padding: 0; border: 0;
-    font-weight: 600; text-align: left;
-  }
-  .phone-label { display: inline; font-size: 12px; color: #475569; font-weight: 400; hyphens: auto; }
-  .work_days .phone-label { color: inherit; font-weight: 600; }
-  .entries tfoot { margin-top: 12px; border-radius: 10px; }
+@media (max-width: 400px) {
+  .volumes { grid-template-columns: 1fr; }
 }
 </style>

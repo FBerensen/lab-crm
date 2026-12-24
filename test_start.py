@@ -76,21 +76,24 @@ class LaunchTests(LauncherTestCase):
         self.backend = Mock(pid=321, args=["python"])
         self.frontend = Mock(pid=654, args=["node"])
         self.backend.poll.return_value = self.frontend.poll.return_value = None
-        self.mocked(patch("start.subprocess.Popen", side_effect=[self.backend, self.frontend]))
+        self.scheduler = Mock(pid=987, args=["python"])
+        self.scheduler.poll.return_value = None
+        self.spawn = self.mocked(patch("start.subprocess.Popen", side_effect=[self.backend, self.frontend, self.scheduler]))
         self.mocked(patch("start.IS_WIN", False))
         self.stop = self.mocked(patch("start.os.killpg", create=True))
 
-    def test_opens_only_after_healthcheck_and_stops_both_groups(self):
+    def test_opens_only_after_healthcheck_and_stops_servers_and_monthly_scheduler(self):
         response = io.BytesIO(b'{"status":"ok"}')
         response.status = 200
         self.connection.return_value.getresponse.return_value = response
         self.browser.side_effect = KeyboardInterrupt
         self.assertEqual(start.main(), 0)
         self.connection.assert_called_once_with("127.0.0.1", 5173, timeout=1)
+        self.assertEqual(self.spawn.call_args.args[0][1:], ["manage.py", "scheduler", "--natcenter-only"])
         self.connection.return_value.request.assert_called_once_with("GET", "/healthz/")
         self.browser.assert_called_once_with("http://127.0.0.1:5173/")
         self.assertEqual(self.stop.call_args_list, [
-            call(654, signal.SIGTERM), call(321, signal.SIGTERM)
+            call(987, signal.SIGTERM), call(654, signal.SIGTERM), call(321, signal.SIGTERM)
         ])
 
     def test_timeout_does_not_open_browser(self):

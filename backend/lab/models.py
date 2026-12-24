@@ -1241,7 +1241,12 @@ from electrophoresis.models import ElectrophoresisGel, ElectrophoresisLane
 # LABCRM_LIMS_V4_MODELS
 from equipment.models import Instrument, InstrumentBooking
 from assays.models import AssaySetup, AssayComponent
-from natcenter.models import NatCenterBatch, NatCenterAliquot, NatCenterStageEvent, NatCenterAccession, NatCenterWorkTotal
+from natcenter.models import (
+    NatCenterBatch, NatCenterAliquot, NatCenterStageEvent, NatCenterAccession,
+    NatCenterWorkTotal, NatCenterAnnualGoal, NatCenterCropGoal,
+)
 from knowledge.models import KnowledgeArticle
 from registry.models import MarkerDocument
 from users.models import Laboratory, LaboratoryMembership
+
+from natcenter.report_models import NatCenterMonthlyReport, NatCenterReportDelivery

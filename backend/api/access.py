@@ -14,6 +14,7 @@ from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
+from lab.models import lead
 from users.models import LaboratoryMembership
 
 
@@ -61,6 +62,7 @@ def session(request):
         )
     if staff:
         data["admin_url"] = reverse("admin:index")
+        data["natcenter_supervisor"] = lead(request.user)
         if request.user.is_superuser:
             data["laboratories_url"] = reverse("admin:lab_laboratory_changelist")
             data["account_url"] = reverse("admin:auth_user_change", args=[request.user.pk])

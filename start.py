@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Локальный запуск Django и Vue. Остановка обоих серверов по Ctrl+C."""
+"""Локальный запуск Django, Vue и отчётов Наццентра. Остановка по Ctrl+C."""
 import json
 import os
 import shutil
@@ -190,6 +190,10 @@ def main():
                 env={**os.environ, "DJANGO_URL": f"http://{HOST}:{DJANGO_PORT}"},
             ))
         wait_until_ready(processes, target_port)
+        processes.append(subprocess.Popen(
+            [str(py), "manage.py", "scheduler", "--natcenter-only"],
+            cwd=BACKEND, start_new_session=not IS_WIN,
+        ))
         url = f"http://{HOST}:{target_port}/"
         print(f"LabCRM запущена. Откройте {url} в браузере. Для остановки нажмите Ctrl+C.")
         webbrowser.open(url)

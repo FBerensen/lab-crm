@@ -172,3 +172,38 @@ class NatCenterWorkTotal(models.Model):
             models.CheckConstraint(condition=models.Q(quantity__gte=1, quantity__lte=1000000),
                                    name="natcenter_total_bounds"),
         ]
+
+
+class NatCenterAnnualGoal(models.Model):
+    """План Наццентра на календарный год и версия последней правки."""
+
+    year = models.PositiveSmallIntegerField("Год", primary_key=True)
+    target = models.PositiveIntegerField("План по образцам")
+    revision = models.PositiveIntegerField(default=0, editable=False)
+    updated_by = models.ForeignKey(USER, on_delete=models.PROTECT, null=True, editable=False)
+    updated_at = models.DateTimeField(null=True, editable=False)
+
+    class Meta:
+        app_label = "lab"
+        verbose_name = "Годовой план Наццентра"
+        verbose_name_plural = "Годовые планы Наццентра"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(year__range=(2000, 2100)), name="natcenter_goal_year"),
+            models.CheckConstraint(condition=models.Q(target__gt=0), name="natcenter_goal_positive"),
+        ]
+
+
+class NatCenterCropGoal(models.Model):
+    plan = models.ForeignKey(NatCenterAnnualGoal, on_delete=models.CASCADE, related_name="crops")
+    crop = models.CharField("Культура", max_length=120)
+    crop_key = models.CharField(max_length=360, editable=False)
+    target = models.PositiveIntegerField("План по культуре")
+
+    class Meta:
+        app_label = "lab"
+        verbose_name = "План Наццентра по культуре"
+        verbose_name_plural = "Планы Наццентра по культурам"
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "crop_key"], name="natcenter_goal_crop_unique"),
+            models.CheckConstraint(condition=models.Q(target__gt=0), name="natcenter_crop_goal_positive"),
+        ]

@@ -31,11 +31,11 @@ async function request(endpoint, options = {}) {
   return data
 }
 
-export async function fetchApi(endpoint) {
+export async function fetchApi(endpoint, { silent = false } = {}) {
   try {
     return await request(endpoint)
   } catch (error) {
-    loadError.value = error.message
+    if (!silent) loadError.value = error.message
     throw error
   }
 }

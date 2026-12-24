@@ -7,7 +7,9 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import NatCenterBatch as Batch, NatCenterStageEvent as Event, NatCenterWorkTotal
+from .models import (
+    NatCenterAccession, NatCenterBatch as Batch, NatCenterStageEvent as Event, NatCenterWorkTotal,
+)
 
 
 class StatisticsTests(TestCase):
@@ -53,6 +55,12 @@ class StatisticsTests(TestCase):
         self.assertIn("no-store", response["Cache-Control"])
         return response.json()
 
+    def detail(self, person, **params):
+        response = self.client.get(reverse("natcenter_stats_person"), {"person": person.pk, **params})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
+        return response.json()
+
     def test_only_leaders_and_admins_may_read_the_summary(self):
         self.client.logout()
         self.assertEqual(self.client.get(self.url).status_code, 401)
@@ -86,7 +94,7 @@ class StatisticsTests(TestCase):
         self.mark(second, self.gamma, "fixation", partners=[self.beta])
 
         # Три запроса для сессии и роли. Ещё пять для регистраций, попыток,
-        # этапов, уникальных дат из общих записей и имён всех участников.
+        # этапов, общих записей с исполнителями и имён всех участников.
         with self.assertNumQueries(8):
             result = self.stats()
         self.assertEqual(result["totals"], {
@@ -234,3 +242,131 @@ class StatisticsTests(TestCase):
         next_day = self.stats(start=day + timedelta(days=1))
         self.assertEqual(next_day["totals"]["work_days"], 0)
         self.assertEqual(next_day["totals"]["removed"], 1)
+
+    def test_solo_counts_and_days_exclude_teams_and_unlabelled_volumes(self):
+        day = date(2026, 2, 1)
+        first = self.batch("01")
+        self.mark(first, self.alpha, "fixation", day=day)
+        self.mark(self.batch("02"), self.alpha, "fixation", day=day)
+        self.mark(self.batch("03"), self.alpha, "fixation", day=day + timedelta(days=1))
+        self.mark(first, self.lead, "measurement", day=day, participated=False, partners=[self.alpha])
+        self.mark(first, self.beta, "extraction", day=day + timedelta(days=2), partners=[self.alpha])
+        self.mark(first, self.alpha, "germination", current=False, day=day + timedelta(days=3))
+        self.report(day, self.alpha, self.beta, quantity=12)
+        self.report(day, self.alpha, self.beta, quantity=13)
+        self.report(day + timedelta(days=3), self.alpha, stage="germination", quantity=8)
+        self.report(day, self.gamma, quantity=14)
+        removed = self.report(day, self.beta, quantity=33)
+        removed.removed_at = timezone.now()
+        removed.save(update_fields=["removed_at"])
+        with self.assertNumQueries(8):
+            result = self.stats()
+        people = {row["username"]: row for row in result["rows"]}
+        self.assertEqual(set(people), {"alpha", "beta", "gamma"})
+        alpha, beta, gamma = (people[key] for key in ("alpha", "beta", "gamma"))
+        zero = dict.fromkeys(Event.Stage.values, 0)
+        self.assertEqual(alpha["solo_stages"], {**zero, "fixation": 3, "measurement": 1})
+        self.assertEqual(alpha["solo_stage_days"], {**zero, "fixation": 2, "measurement": 1})
+        self.assertEqual(alpha["solo_days"], 2)
+        self.assertEqual(alpha["work_days"], 4)
+        self.assertEqual(alpha["volume_solo"], {**zero, "germination": 8})
+        self.assertEqual(alpha["volume_team"], {**zero, "fixation": 25})
+        self.assertEqual(beta["volume_team"], alpha["volume_team"])
+        self.assertEqual(beta["volume_solo"], zero)
+        self.assertEqual(gamma["volume_solo"], {**zero, "fixation": 14})
+        self.assertEqual(gamma["volume_team"], zero)
+        for person in (beta, gamma):
+            self.assertEqual(person["solo_stages"], zero)
+            self.assertEqual(person["solo_stage_days"], zero)
+            self.assertEqual(person["solo_days"], 0)
+        self.assertEqual(result["totals"]["done"], 5)
+        self.assertNotIn("volume_team", result["totals"])
+        self.assertNotIn("solo_stages", result["teams"][0])
+        earlier = self.stats(end=day)
+        alpha = next(row for row in earlier["rows"] if row["username"] == "alpha")
+        self.assertEqual(alpha["solo_days"], 1)
+        self.assertEqual(alpha["volume_solo"], zero)
+
+    def test_detail_requires_lead_or_admin_and_valid_parameters(self):
+        url = reverse("natcenter_stats_person")
+        params = {"person": self.alpha.pk}
+        self.client.logout()
+        self.assertEqual(self.client.get(url, params).status_code, 401)
+        for user in (self.alpha, self.beta):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(url, params).status_code, 403)
+        self.client.force_login(get_user_model().objects.create_superuser("root", password=None))
+        self.assertEqual(self.detail(self.alpha), {"total": 0, "rows": [], "page": 1, "pages": 1})
+        self.assertEqual(self.client.post(url, params).status_code, 405)
+        self.assertEqual(self.client.get(url, {"person": 12345678}).status_code, 404)
+        for invalid in (
+            {}, {"person": -1}, {"person": 2**63}, {"person": "bob"},
+            {**params, "stage": "bad"}, {**params, "start": "2026-02-29"},
+            {**params, "start": "2026-01-02", "end": "2026-01-01"},
+        ):
+            with self.subTest(params=invalid):
+                response = self.client.get(url, invalid)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.json())
+
+    def test_detail_includes_only_active_work_for_actual_participants(self):
+        day = date(2026, 2, 1)
+        batch = self.batch("001")
+        batch.accession = NatCenterAccession.objects.create(
+            crop=batch.crop, crop_key="тест", catalog_number="0009", variety="Сорт А", created_by=self.lead,
+        )
+        batch.save(update_fields=["accession"])
+        self.mark(batch, self.alpha, "fixation", day=day, partners=[self.gamma, self.beta])
+        self.mark(batch, self.lead, "measurement", day=day + timedelta(days=1),
+                  partners=[self.alpha], participated=False)
+        self.mark(batch, self.alpha, "extraction", day=day, participated=False, partners=[self.gamma])
+        self.mark(batch, self.alpha, "germination", "failed", day=day)
+        self.mark(batch, self.alpha, "measurement", "pending", day=day, current=False)
+        self.mark(batch, self.alpha, "measurement", day=day, current=False)
+        self.report(day, self.gamma, author=self.alpha)
+        self.report(day + timedelta(days=2), self.beta, self.alpha, quantity=37)
+        removed = self.report(day, self.alpha, quantity=32)
+        removed.removed_at = timezone.now()
+        removed.save(update_fields=["removed_at"])
+
+        result = self.detail(self.alpha)
+        self.assertEqual(result["total"], 3)
+        volume, sole, shared = result["rows"]
+        self.assertEqual(volume, {
+            "worked_on": "2026-02-03", "stage": "fixation", "code": "", "crop": "",
+            "catalog_number": "", "variety": "", "quantity": 37,
+            "participants": ["alpha", "beta"], "actor": "manager",
+        })
+        self.assertEqual(sole, {
+            "worked_on": "2026-02-02", "stage": "measurement", "code": "001", "crop": "Тест",
+            "catalog_number": "0009", "variety": "Сорт А", "quantity": 1,
+            "participants": ["alpha"], "actor": "manager",
+        })
+        self.assertEqual(shared["participants"], ["alpha", "beta", "gamma"])
+        self.assertEqual(shared["actor"], "alpha")
+        self.assertEqual(self.detail(self.alpha, stage="fixation")["rows"], [volume, shared])
+        self.assertEqual(self.detail(self.alpha, end="2026-02-02")["rows"], [sole, shared])
+        self.assertEqual(self.detail(self.alpha, start="2026-02-02", end="2026-02-02")["rows"], [sole])
+        self.assertEqual(self.detail(self.alpha, start="2026-02-03", stage="fixation")["rows"], [volume])
+        self.assertEqual(self.detail(self.lead)["rows"], [])
+
+    def test_detail_paginates_both_sources_with_stable_ties_and_bounded_queries(self):
+        day = date(2026, 2, 1)
+        stamp = datetime(2026, 2, 1, 12, tzinfo=dt_timezone.utc)
+        for i in range(13):
+            self.mark(self.batch(f"NC-{i}"), self.beta, "fixation", partners=[self.alpha], day=day)
+            self.report(day, self.alpha, self.beta, quantity=100 + i)
+        Event.objects.filter(worked_on=day).update(recorded_at=stamp)
+        NatCenterWorkTotal.objects.filter(worked_on=day).update(created_at=stamp)
+        first = self.detail(self.alpha)
+        # Сессия и права (3), сотрудник (1), количество и срез UNION ALL (2),
+        # карточки и общие записи с командами (по 2 на каждый источник).
+        with self.assertNumQueries(10):
+            middle = self.detail(self.alpha, page=2)
+        last = self.detail(self.alpha, page=3)
+        self.assertEqual((middle["page"], middle["pages"], middle["total"]), (2, 3, 26))
+        self.assertEqual([len(page["rows"]) for page in (first, middle, last)], [12, 12, 2])
+        rows = first["rows"] + middle["rows"] + last["rows"]
+        self.assertEqual([row["code"] for row in rows[:13]], [f"NC-{i}" for i in range(12, -1, -1)])
+        self.assertEqual([row["quantity"] for row in rows[13:]], list(range(112, 99, -1)))
+        self.assertEqual(middle, self.detail(self.alpha, page=2))

@@ -16,7 +16,10 @@ from lab.models import SourceBlock
 POST_ONLY = {
     "api_assays_calc_ta", "api_assays_calc_mix", "marker_review", "natcenter_import", "natcenter_stage", "natcenter_lookup", "natcenter_verify",
 }
-READ_WRITE = {"api_equipment", "api_assays", "marker_documents", "natcenter_samples", "natcenter_totals"}
+READ_WRITE = {
+    "api_equipment", "api_assays", "marker_documents", "natcenter_samples", "natcenter_totals",
+    "natcenter_goals", "natcenter_notifications",
+}
 NATCENTER_JOURNAL = {
     "natcenter_samples", "natcenter_stage", "natcenter_import", "natcenter_template", "natcenter_history",
     "natcenter_totals", "natcenter_team", "natcenter_personal", "natcenter_lookup",
@@ -108,7 +111,10 @@ class ApiTests(TestCase):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 # История требует идентификатор записи, а шаблон выдаётся файлом.
-                expected = {"natcenter_history": 400, "natcenter_stats": 403}
+                expected = {
+                    "natcenter_history": 400, "natcenter_stats": 403, "natcenter_stats_person": 403,
+                    "natcenter_stats_samples": 403, "natcenter_goals": 403, "natcenter_notifications": 403,
+                }
                 self.assertEqual(response.status_code, expected.get(pattern.name, 200))
                 if pattern.name == "natcenter_template":
                     self.assertIn("attachment", response["Content-Disposition"])
