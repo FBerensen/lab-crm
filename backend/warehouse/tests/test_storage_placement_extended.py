@@ -8,12 +8,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from lab.models import Audit, Sample, StoragePlace
-from lab import test_storage8z as service_tests
+from .test_storage_placement import Storage8ZFixtures
 
 
-class Storage8ZExtendedTests(TestCase):
+class Storage8ZExtendedTests(Storage8ZFixtures, TestCase):
     def setUp(self):
-        service_tests.Storage8ZServiceTests.setUp(self)
+        super().setUp()
         self.client.force_login(self.user)
         self.url = reverse(
             "admin:lab_storageplace_place8z", args=[self.target.pk]

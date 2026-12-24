@@ -1,10 +1,11 @@
+from contextlib import ExitStack
 from unittest.mock import patch
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.test import TestCase,RequestFactory
 from django.urls import reverse,resolve
 from lab.test_stage6a import Fixtures
-from lab.models import Sample,Project,TaskEvent,PreparationProtocol,Lot,Movement,Audit
+from lab.models import Audit, Lot, MaterialPassport, Movement, Project, Sample, SourceBlock
 from lab.navigation8b import SECTION_KEYS
 
 class NavigationTests(Fixtures,TestCase):
@@ -39,7 +40,7 @@ class NavigationTests(Fixtures,TestCase):
         url=reverse("admin:lab_section8b",args=["lab_samples"])
         response=self.client.get(url)
         names={m["object_name"] for m in response.context_data["section"]["models"]}
-        self.assertEqual(names,{"Sample", "SourceBlock"})
+        self.assertEqual(names, {"Sample", "MaterialPassport", "SourceBlock"})
     def test_project_sidebar_is_work_category(self):
         request=self.req(reverse("admin:lab_project_changelist"))
         context=self.site.each_context(request)
@@ -63,6 +64,12 @@ class NavigationTests(Fixtures,TestCase):
         self.assertContains(response,'id="lab8b-navigation-data"')
         from django.templatetags.static import static
         self.assertContains(response, static("lab/js/navigation8b_init.js"))
+        self.assertContains(response, static("lab/js/navigation8b.js"))
+        section_url = reverse("admin:lab_section8b", args=["lab_samples"])
+        self.assertContains(response, f'data-section-url="{section_url}"')
+        model_url = reverse("admin:lab_sample_changelist")
+        self.assertContains(response, f'data-model-url="{model_url}"')
+
     def test_custom_series_page_keeps_category(self):
         response=self.client.get(reverse("admin:lab_sample_series"));self.assertEqual(response.status_code,200)
         self.assertEqual(response.context_data["lab8b_section_key"],"lab_samples")
@@ -76,13 +83,35 @@ class NavigationTests(Fixtures,TestCase):
         new=self.site.get_app_list(request)
         flatten=lambda apps:sorted((m["object_name"],tuple(sorted(m["perms"].items())),m.get("admin_url"),m.get("add_url")) for a in apps for m in a["models"])
         self.assertEqual(flatten(old),flatten(new))
+
+    def test_partially_visible_section_only_shows_permitted_models(self):
+        for hidden, visible in (
+            (MaterialPassport, {"Sample", "SourceBlock"}),
+            (Sample, {"MaterialPassport"}),  # SourceBlock inherits Sample's module access.
+        ):
+            with self.subTest(hidden=hidden.__name__), patch.object(
+                self.site._registry[hidden], "has_module_permission", return_value=False
+            ):
+                response = self.client.get(reverse("admin:lab_section8b", args=["lab_samples"]))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    {m["object_name"] for m in response.context_data["section"]["models"]},
+                    visible,
+                )
+                url = reverse(f"admin:lab_{hidden._meta.model_name}_changelist")
+                self.assertNotContains(response, url)
+
     def test_hidden_category_denied(self):
-        ma=self.site._registry[Sample]
-        with patch.object(ma,"has_module_permission",return_value=False):
-            request=self.req();apps=self.site.get_app_list(request)
-            self.assertNotIn("lab_samples",{a["app_label"] for a in apps})
-            response=self.client.get(reverse("admin:lab_section8b",args=["lab_samples"]))
-            self.assertEqual(response.status_code,403)
+        with ExitStack() as stack:
+            for model in (Sample, MaterialPassport, SourceBlock):
+                stack.enter_context(patch.object(
+                    self.site._registry[model], "has_module_permission", return_value=False
+                ))
+            apps = self.site.get_app_list(self.req())
+            self.assertNotIn("lab_samples", {a["app_label"] for a in apps})
+            response = self.client.get(reverse("admin:lab_section8b", args=["lab_samples"]))
+            self.assertEqual(response.status_code, 403)
+
     def test_unknown_category_404(self):
         self.assertEqual(self.client.get(reverse("admin:lab_section8b",args=["unknown"])).status_code,404)
     def test_post_not_allowed(self):

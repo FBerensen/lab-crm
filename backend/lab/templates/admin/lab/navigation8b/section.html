@@ -1,0 +1,18 @@
+{% extends "admin/app_index.html" %}
+{% load i18n %}
+
+{% block nav-breadcrumbs %}
+  <nav aria-label="{% translate 'Breadcrumbs' %}">
+    <div class="breadcrumbs">
+      <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+      &rsaquo; <a href="{{ lab8b_lab_url }}">Разделы лаборатории</a>
+      &rsaquo; {{ section.name }}
+    </div>
+  </nav>
+{% endblock %}
+
+{% block content %}
+  <div id="content-main">
+    {% include "admin/app_list.html" with app_list=section_apps show_changelinks=True %}
+  </div>
+{% endblock %}

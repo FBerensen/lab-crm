@@ -54,17 +54,29 @@ def install(site):
             "lab8b_section_url":active["app_url"] if active else "",
             "lab8b_active_model_url":model_url,"lab8b_lab_url":reverse(self.name+":app_list",args=["lab"])}
     site.each_context=MethodType(each_context,site)
-    def section_view(self,request,section):
-        if request.method not in {"GET","HEAD"}:return HttpResponseNotAllowed(["GET","HEAD"])
-        if section not in SECTION_KEYS:raise Http404
-        available=self.get_app_list(request,section)
-        if not available:raise PermissionDenied
-        item=available[0]
-        request.current_app=self.name
-        context={**self.each_context(request),"title":item["name"],"subtitle":None,
-            "section":item,"section_apps":[item],"lab8b_sidebar_apps":self.get_app_list(request),
-            "lab8b_section_name":item["name"],"lab8b_section_key":section,"lab8b_section_url":item["app_url"]}
-        return TemplateResponse(request,"admin/lab/navigation8b/section.html",context)
+    def section_view(self, request, section):
+        if request.method not in {"GET", "HEAD"}:
+            return HttpResponseNotAllowed(["GET", "HEAD"])
+        if section not in SECTION_KEYS:
+            raise Http404
+
+        # Use the same permission-filtered model list for the menu and the page.
+        context = self.each_context(request)
+        item = next(
+            (app for app in context["available_apps"] if app["app_label"] == section),
+            None,
+        )
+        if item is None:
+            raise PermissionDenied
+        request.current_app = self.name
+        context.update(
+            title=item["name"],
+            subtitle=None,
+            app_label=section,
+            section=item,
+            section_apps=[item],
+        )
+        return TemplateResponse(request, "admin/lab/navigation8b/section.html", context)
     site.section_view8b=MethodType(section_view,site)
     def urls(self):
         return [path("lab/sections/<slug:section>/",self.admin_view(self.section_view8b),name="lab_section8b")]+old_urls()

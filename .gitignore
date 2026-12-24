@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+!/infra/.env.app.example
+!/infra/.env.db.example
 
 # Резервные копии базы
 backups/
@@ -13,6 +15,7 @@ backups/
 # Локальные копии исходных файлов
 *.backup*
 *.bak
+*.before-fix
 *~
 
 # Python
@@ -20,6 +23,13 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
+.coverage
+
+# Vue и npm
+node_modules/
+.npm-cache/
+frontend/dist/
 
 # Служебные файлы приложения
 staticfiles/
@@ -30,15 +40,14 @@ media/
 .vscode/
 .idea/
 
-# Windows
+# Служебные файлы ОС
+.DS_Store
+.Rhistory
 Thumbs.db
 Desktop.ini
 
 # Старый сборщик: не является способом обновления CRM
 create_labcrm.py
-# Copies before manual fixes
-*.before-fix
 
-# Accidental nested repository and old copies
+# Старая вложенная копия проекта
 /g/
-*.before-fix

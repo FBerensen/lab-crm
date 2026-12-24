@@ -1,22 +1,27 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import WarehouseView from '../modules/warehouse/WarehouseView.vue'
-import SolutionsView from '../modules/solutions/SolutionsView.vue'
-import DnaExtractionView from '../modules/dna_extraction/DnaExtractionView.vue'
-import ElectrophoresisView from '../modules/electrophoresis/ElectrophoresisView.vue'
-import SamplesView from '../modules/samples/SamplesView.vue'
-import WorklogView from '../modules/worklog/WorklogView.vue'
 
-const routes = [
-  { path: '/', redirect: '/warehouse' },
-  { path: '/warehouse', name: 'warehouse', component: WarehouseView, meta: { title: 'Склад и хранение' } },
-  { path: '/solutions', name: 'solutions', component: SolutionsView, meta: { title: 'Приготовление растворов' } },
-  { path: '/dna-extraction', name: 'dna_extraction', component: DnaExtractionView, meta: { title: 'Выделение ДНК и ПЦР' } },
-  { path: '/electrophoresis', name: 'electrophoresis', component: ElectrophoresisView, meta: { title: 'Форезы (Электрофорез)' } },
-  { path: '/samples', name: 'samples', component: SamplesView, meta: { title: 'Образцы и блоки A1–H12' } },
-  { path: '/worklog', name: 'worklog', component: WorklogView, meta: { title: 'Задачи и журнал работ' } }
+export const modules = [
+  { path: '/documents', name: 'documents', component: () => import('../modules/registry/DocumentsView.vue'), meta: { title: 'Протоколы по маркерам' } },
+  { path: '/assays', name: 'assays', component: () => import('../modules/assays/AssaysView.vue'), meta: { title: 'ПЦР и рестрикция' } },
+  { path: '/equipment', name: 'equipment', component: () => import('../modules/equipment/EquipmentView.vue'), meta: { title: 'Запись на приборы' } },
+  { path: '/natcenter', name: 'natcenter', component: () => import('../modules/natcenter/NatCenterView.vue'), meta: { title: 'Наццентр' } },
+  { path: '/electrophoresis', name: 'electrophoresis', component: () => import('../modules/electrophoresis/ElectrophoresisView.vue'), meta: { title: 'Электрофорез' } },
+  { path: '/dna-extraction', name: 'dna_extraction', component: () => import('../modules/dna_extraction/DnaExtractionView.vue'), meta: { title: 'Выделение ДНК' } },
+  { path: '/samples', name: 'samples', component: () => import('../modules/samples/SamplesView.vue'), meta: { title: 'Образцы и планшеты' } },
+  { path: '/warehouse', name: 'warehouse', component: () => import('../modules/warehouse/WarehouseView.vue'), meta: { title: 'Склад и хранение' } },
+  { path: '/solutions', name: 'solutions', component: () => import('../modules/solutions/SolutionsView.vue'), meta: { title: 'Приготовление растворов' } },
+  { path: '/worklog', name: 'worklog', component: () => import('../modules/worklog/WorklogView.vue'), meta: { title: 'Задачи и журнал работ' } },
+  { path: '/knowledge', name: 'knowledge', component: () => import('../modules/knowledge/KnowledgeView.vue'), meta: { title: 'База знаний' } }
 ]
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
-  routes
+  routes: [
+    { path: '/', redirect: '/assays' },
+    ...modules,
+    { path: '/:pathMatch(.*)*', redirect: '/' }
+  ],
+  scrollBehavior: () => ({ top: 0 })
 })
+router.afterEach(to => { document.title = `${to.meta.title} · LabCRM` })
+export default router

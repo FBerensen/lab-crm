@@ -18,6 +18,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env.app
+    volumes:
+      - media:/app/media
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -46,10 +48,13 @@ services:
     restart: unless-stopped
     env_file:
       - .env.app
+    volumes:
+      - media:/app/media
     command: ["python", "manage.py", "scheduler"]
     depends_on:
       web:
         condition: service_healthy
 
 volumes:
+  media:
   postgres_data:

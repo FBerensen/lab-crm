@@ -1,7 +1,6 @@
 <template>
   <div>
     <h1>🌱 Образцы, Паспорта ВИР и Планшеты 96 лунок (A1–H12)</h1>
-    <p style="color: #64748b;">Папка разработчика: <code>frontend/src/modules/samples/</code> ↔ <code>lab/domains/samples/</code></p>
 
     <div class="card">
       <h3>Исходные блоки 96 лунок ({{ blocks.length }})</h3>

@@ -1,0 +1,50 @@
+from django.contrib import admin
+from lab.admin import CaptureAdmin, export_csv
+from lab.models import lead
+from .models import Instrument, InstrumentBooking
+
+
+class InstrumentAdmin(CaptureAdmin):
+    capture_actor = False
+    list_display = ("name", "code", "kind", "room", "gradient_axis", "status")
+    list_filter = ("kind", "status", "gradient_axis")
+    search_fields = ("name", "code", "room")
+
+    def has_add_permission(self, request):
+        return lead(request.user)
+
+    def has_change_permission(self, request, obj=None):
+        return lead(request.user)
+
+
+class InstrumentBookingAdmin(CaptureAdmin):
+    capture_actor = False
+    list_display = ("instrument", "user", "start_time", "end_time", "purpose", "task")
+    list_filter = ("instrument", "user", "start_time")
+    search_fields = ("purpose", "instrument__name", "user__username")
+    actions = (export_csv,)
+
+    def has_add_permission(self, request):
+        return request.user.is_active and request.user.is_staff
+
+    def has_change_permission(self, request, obj=None):
+        if not request.user.is_active or not request.user.is_staff:
+            return False
+        if obj is None:
+            return True
+        return obj.user_id == request.user.pk or lead(request.user)
+
+    def get_readonly_fields(self, request, obj=None):
+        return () if lead(request.user) else ("user",)
+
+    def save_model(self, request, obj, form, change):
+        if not lead(request.user) or not obj.user_id:
+            obj.user = request.user
+        super().save_model(request, obj, form, change)
+
+
+def install(site):
+    if not site.is_registered(Instrument):
+        site.register(Instrument, InstrumentAdmin)
+    if not site.is_registered(InstrumentBooking):
+        site.register(InstrumentBooking, InstrumentBookingAdmin)

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from types import SimpleNamespace
+from unittest import skipUnless
 from django.apps import apps
 from django.contrib import admin
 from django.core.exceptions import ValidationError,PermissionDenied
@@ -162,6 +163,7 @@ class ProjectsTests(Seed,TestCase):
         s=self.card([self.p1,self.p2]);s.project=self.p2
         with self.assertRaises(ValidationError):s.save()
 
+@skipUnless(connection.vendor == "postgresql", "Requires PostgreSQL advisory locks")
 class ProjectConcurrencyTests(Seed,TransactionTestCase):
     def test_concurrent_mass_add_keeps_both_additions(self):
         from django.contrib.auth import get_user_model

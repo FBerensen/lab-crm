@@ -1,35 +1,53 @@
-from django.db.models import F
+import logging
+import re
+from datetime import datetime
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
+from django.db import connection, transaction
+from django.db.models import Count, F, Prefetch, Q, Value
+from django.db.models.functions import Concat
 from django.http import JsonResponse
-from django.views.decorators.http import require_http_methods
+from django.utils import timezone
+from django.views.decorators.http import require_GET
+
+from .access import staff_api
 from lab.models import (
     Project, Task, Sample, Lot, StoragePlace,
     PreparationProtocol, Preparation, Autoclaving,
     LaboratoryProtocol, LaboratoryProtocolRun, SourceBlock,
     WorkLog, ElectrophoresisGel, ElectrophoresisLane,
 )
+from assays.models import AssaySetup, AssayComponent
+from assays.services import (
+    VNIIR_PROTOCOL_PRESETS,
+    build_default_vniir_components,
+    calculate_vniir_master_mix,
+    calculate_annealing_pair,
+    calculate_gradient_layout,
+    export_assay_to_author_folder,
+)
+from equipment.models import Instrument, InstrumentBooking
+from natcenter.models import NatCenterBatch, NatCenterAliquot
+from knowledge.models import KnowledgeArticle
 
 
-def _cors_json(data, status=200):
-    resp = JsonResponse(data, status=status, json_dumps_params={"ensure_ascii": False})
-    resp["Access-Control-Allow-Origin"] = "*"
-    resp["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-    resp["Access-Control-Allow-Headers"] = "Content-Type, X-CSRFToken"
-    return resp
+logger = logging.getLogger(__name__)
 
 
-@require_http_methods(["GET"])
+@require_GET
 def healthz_view(request):
-    from django.db import connection
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1")
-    return _cors_json({"status": "ok", "framework": "Django 5.2 + Vue 3"})
+    return JsonResponse({"status": "ok", "framework": "Django 5.2 + Vue 3"})
 
 
-@require_http_methods(["GET"])
+@staff_api("GET")
 def api_overview(request):
     total_lots = Lot.objects.count()
     low_stock_lots = Lot.objects.filter(quantity__lt=F("reserved") + F("minimum")).count()
-    return _cors_json({
+    return JsonResponse({
         "project": "LabCRM — Молекулярная селекция и ДНК-паспортизация",
         "backend": "Django 5.2 (REST JSON API)",
         "frontend": "Vue 3 (Vite + Pinia + Vue Router)",
@@ -37,7 +55,7 @@ def api_overview(request):
             {
                 "key": "warehouse",
                 "title": "Склад и хранение",
-                "folder": "lab/domains/warehouse/ ↔ frontend/src/modules/warehouse/",
+                "folder": "backend/warehouse/ ↔ frontend/src/modules/warehouse/",
                 "count": total_lots,
                 "subtitle": f"Партий на складе (ниже минимума: {low_stock_lots})",
                 "places_count": StoragePlace.objects.filter(active=True).count(),
@@ -45,7 +63,7 @@ def api_overview(request):
             {
                 "key": "solutions",
                 "title": "Приготовление растворов",
-                "folder": "lab/domains/solutions/ ↔ frontend/src/modules/solutions/",
+                "folder": "backend/solutions/ ↔ frontend/src/modules/solutions/",
                 "count": Preparation.objects.count(),
                 "subtitle": f"Протоколов СОП: {PreparationProtocol.objects.filter(active=True).count()}",
                 "autoclaving_count": Autoclaving.objects.count(),
@@ -53,28 +71,28 @@ def api_overview(request):
             {
                 "key": "dna_extraction",
                 "title": "Выделение ДНК и ПЦР",
-                "folder": "lab/domains/dna_extraction/ ↔ frontend/src/modules/dna_extraction/",
+                "folder": "backend/dna_extraction/ ↔ frontend/src/modules/dna_extraction/",
                 "count": LaboratoryProtocolRun.objects.count(),
                 "subtitle": f"Активных методик: {LaboratoryProtocol.objects.filter(active=True).count()}",
             },
             {
                 "key": "electrophoresis",
                 "title": "Форезы (Электрофорез)",
-                "folder": "lab/domains/electrophoresis/ ↔ frontend/src/modules/electrophoresis/",
+                "folder": "backend/electrophoresis/ ↔ frontend/src/modules/electrophoresis/",
                 "count": ElectrophoresisGel.objects.count(),
                 "subtitle": f"Дорожек геля: {ElectrophoresisLane.objects.count()}",
             },
             {
                 "key": "samples",
                 "title": "Образцы, Паспорта ВИР и Блоки 96",
-                "folder": "lab/domains/samples/ ↔ frontend/src/modules/samples/",
+                "folder": "backend/samples/ ↔ frontend/src/modules/samples/",
                 "count": Sample.objects.count(),
                 "subtitle": f"Планшетов A1–H12: {SourceBlock.objects.count()}",
             },
             {
                 "key": "worklog",
                 "title": "Проекты, Задачи и Журнал работ",
-                "folder": "lab/domains/worklog/ ↔ frontend/src/modules/worklog/",
+                "folder": "backend/worklog/ ↔ frontend/src/modules/worklog/",
                 "count": Task.objects.count(),
                 "subtitle": f"Проектов: {Project.objects.count()} · Записей журнала: {WorkLog.objects.count()}",
             },
@@ -82,7 +100,7 @@ def api_overview(request):
     })
 
 
-@require_http_methods(["GET"])
+@staff_api("GET")
 def api_warehouse(request):
     lots = [
         {
@@ -112,10 +130,10 @@ def api_warehouse(request):
         }
         for p in StoragePlace.objects.select_related("parent").order_by("sort_order", "name")
     ]
-    return _cors_json({"lots": lots, "places": places})
+    return JsonResponse({"lots": lots, "places": places})
 
 
-@require_http_methods(["GET"])
+@staff_api("GET")
 def api_solutions(request):
     protocols = [
         {
@@ -147,10 +165,10 @@ def api_solutions(request):
         }
         for prep in Preparation.objects.select_related("actor", "output").order_by("-actual_day", "-pk")[:100]
     ]
-    return _cors_json({"protocols": protocols, "preparations": preparations})
+    return JsonResponse({"protocols": protocols, "preparations": preparations})
 
 
-@require_http_methods(["GET"])
+@staff_api("GET")
 def api_dna_extraction(request):
     protocols = [
         {
@@ -173,15 +191,16 @@ def api_dna_extraction(request):
             "status_code": r.status,
             "started_on": r.started_on.isoformat() if r.started_on else "—",
             "finished_on": r.finished_on.isoformat() if r.finished_on else "—",
-            "samples_count": r.samples.count(),
+            "samples_count": r.sample_count,
             "result": r.result,
         }
-        for r in LaboratoryProtocolRun.objects.select_related("task", "protocol", "executor").order_by("-created_at")[:100]
+        for r in LaboratoryProtocolRun.objects.select_related("task", "protocol", "executor")
+        .annotate(sample_count=Count("samples")).order_by("-created_at", "-pk")[:100]
     ]
-    return _cors_json({"protocols": protocols, "runs": runs})
+    return JsonResponse({"protocols": protocols, "runs": runs})
 
 
-@require_http_methods(["GET"])
+@staff_api("GET")
 def api_electrophoresis(request):
     gels = [
         {
@@ -208,15 +227,19 @@ def api_electrophoresis(request):
                     "quality_code": lane.quality,
                     "note": lane.note,
                 }
-                for lane in g.lanes.select_related("sample").order_by("lane_number")
+                for lane in g.lanes.all()
             ],
         }
-        for g in ElectrophoresisGel.objects.select_related("task", "laboratory_run", "buffer_lot", "actor").order_by("-actual_day", "-pk")[:50]
+        for g in ElectrophoresisGel.objects.select_related(
+            "task", "laboratory_run__protocol", "buffer_lot__production_record__actor", "actor",
+        ).prefetch_related(Prefetch(
+            "lanes", queryset=ElectrophoresisLane.objects.select_related("sample").order_by("lane_number"),
+        )).order_by("-actual_day", "-pk")[:50]
     ]
-    return _cors_json({"gels": gels})
+    return JsonResponse({"gels": gels})
 
 
-@require_http_methods(["GET"])
+@staff_api("GET")
 def api_samples(request):
     samples = [
         {
@@ -236,19 +259,20 @@ def api_samples(request):
         {
             "id": b.pk,
             "name": b.name,
-            "created_on": b.created_on.isoformat(),
-            "actor": b.actor.username if b.actor_id else "—",
+            "created_on": timezone.localdate(b.created_at).isoformat(),
+            "actor": b.created_by.username,
             "storage_place": b.storage_place.name if b.storage_place_id else "—",
-            "dna_volume_ul": str(b.dna_volume_ul),
-            "water_volume_ul": str(b.water_volume_ul),
-            "wells_count": b.wells.count(),
+            "dna_volume_ul": str(b.default_dna_ul),
+            "water_volume_ul": str(b.default_water_ul),
+            "wells_count": b.well_count,
         }
-        for b in SourceBlock.objects.select_related("actor", "storage_place").order_by("-created_on", "-pk")[:50]
+        for b in SourceBlock.objects.select_related("created_by", "storage_place")
+        .annotate(well_count=Count("wells")).order_by("-created_at", "-pk")[:50]
     ]
-    return _cors_json({"samples": samples, "blocks": blocks})
+    return JsonResponse({"samples": samples, "blocks": blocks})
 
 
-@require_http_methods(["GET"])
+@staff_api("GET")
 def api_worklog(request):
     tasks = [
         {
@@ -274,4 +298,296 @@ def api_worklog(request):
         }
         for w in WorkLog.objects.select_related("actor", "task").order_by("-actual_day", "-pk")[:100]
     ]
-    return _cors_json({"tasks": tasks, "worklogs": logs})
+    return JsonResponse({"tasks": tasks, "worklogs": logs})
+
+
+@staff_api("GET")
+def api_assays_presets(request):
+    presets = [
+        {**p, "components": build_default_vniir_components(p)}
+        for p in VNIIR_PROTOCOL_PRESETS
+    ]
+    cyclers = [
+        {
+            "id": i.pk,
+            "name": i.name,
+            "code": i.code,
+            "gradient_axis": i.gradient_axis,
+        }
+        for i in Instrument.objects.filter(kind="thermocycler").order_by("pk")
+    ]
+    return JsonResponse({
+        "presets": presets,
+        "default_components": build_default_vniir_components(),
+        "thermocyclers": cyclers,
+    })
+
+
+@transaction.atomic
+def _save_assay(user, body):
+    blocks = body.get("blocks_json") or []
+    blocks_sum = sum(int(b.get("rxn") or 0) for b in blocks)
+    samples_count = blocks_sum if blocks_sum > 0 else int(body.get("samples_count", 96))
+    extra_rxn = int(body.get("extra_rxn", 8))
+    total_rxn = samples_count + int(body.get("controls_count", 0)) + extra_rxn
+    v_rxn = float(body.get("reaction_volume_ul", 20))
+    v_dna = float(body.get("dna_volume_ul", 4))
+    split_tubes = max(int(body.get("split_tubes", 2)), 1)
+
+    raw_components = body.get("components") or build_default_vniir_components()
+    calc = calculate_vniir_master_mix(raw_components, total_rxn, v_rxn, v_dna, split_tubes)
+    if not calc["balance_ok"]:
+        return JsonResponse({"error": calc["balance_status"]}, status=400)
+
+    assay = AssaySetup(
+        actor=user,
+        assay_type=body.get("assay_type", "pcr"),
+        title=body.get("title", "Постановка ПЦР"),
+        protocol_preset=body.get("protocol_preset", ""),
+        instrument_id=int(body["instrument_id"]) if body.get("instrument_id") else None,
+        blocks_json=blocks,
+        samples_count=samples_count,
+        controls_count=int(body.get("controls_count", 0)),
+        extra_rxn=extra_rxn,
+        reaction_volume_ul=Decimal(str(v_rxn)),
+        dna_volume_ul=Decimal(str(v_dna)),
+        dna_conc_ng_ul=Decimal(str(body.get("dna_conc_ng_ul", 10))),
+        split_tubes=split_tubes,
+        forward_primer_seq=body.get("forward_primer_seq", ""),
+        reverse_primer_seq=body.get("reverse_primer_seq", ""),
+        primer_3_seq=body.get("primer_3_seq", ""),
+        primer_4_seq=body.get("primer_4_seq", ""),
+        polymerase_kind=body.get("polymerase_kind", "taq"),
+        annealing_temp_c=Decimal(str(body["annealing_temp_c"])) if body.get("annealing_temp_c") else None,
+        program_1=body.get("program_1", ""),
+        program_2=body.get("program_2", ""),
+        program_notes=body.get("program_notes", ""),
+    )
+    assay.full_clean()
+    assay.save()
+    for idx, row in enumerate(calc["rows"], 1):
+        AssayComponent.objects.create(
+            assay=assay,
+            position=idx * 10,
+            name=row["name"],
+            reagent_hint=row["reagent_hint"],
+            unit_mode=row["unit_mode"],
+            stock_conc=Decimal(str(row["stock_conc"])),
+            final_conc=Decimal(str(row["final_conc"])),
+            volume_per_rxn_ul=Decimal(str(row["volume_per_rxn_ul"])),
+        )
+    saved_path = export_assay_to_author_folder(assay)
+    return JsonResponse({"id": assay.pk, "journal_file_path": saved_path, "status": "saved"}, status=201)
+
+
+@staff_api("GET", "POST")
+def api_assays(request, body=None):
+    if request.method == "POST":
+        try:
+            return _save_assay(request.user, body)
+        except OSError:
+            logger.exception("Не удалось сохранить файл журнала")
+            return JsonResponse({"error": "Не удалось записать файл журнала."}, status=500)
+
+    items = [
+        {
+            "id": a.pk,
+            "actual_day": a.actual_day.isoformat(),
+            "assay_type": a.assay_type,
+            "assay_type_label": a.get_assay_type_display(),
+            "title": a.title,
+            "protocol_preset": a.protocol_preset,
+            "samples_count": a.samples_count,
+            "extra_rxn": a.extra_rxn,
+            "effective_reactions": str(a.total_reactions_with_extra),
+            "split_tubes": a.split_tubes,
+            "annealing_temp_c": str(a.annealing_temp_c) if a.annealing_temp_c else "—",
+            "program_1": a.program_1 or "—",
+            "instrument": str(a.instrument) if a.instrument_id else "—",
+            "actor": a.actor.username if a.actor_id else "—",
+            "journal_file_path": a.journal_file_path,
+        }
+        for a in AssaySetup.objects.select_related("actor", "instrument").order_by("-actual_day", "-pk")[:50]
+    ]
+    return JsonResponse({"assays": items})
+
+
+@staff_api("POST")
+def api_assays_calc_ta(request, body):
+    pair = calculate_annealing_pair(
+        body.get("forward", ""),
+        body.get("reverse", ""),
+        body.get("polymerase", "taq"),
+    )
+    g_min = body.get("gradient_min_c") or pair["suggested_gradient"]["min_c"]
+    g_max = body.get("gradient_max_c") or pair["suggested_gradient"]["max_c"]
+    cycler = body.get("cycler_type", "c1000")
+    gradient = calculate_gradient_layout(g_min, g_max, cycler)
+    return JsonResponse({"pair": pair, "gradient": gradient})
+
+
+@staff_api("POST")
+def api_assays_calc_mix(request, body):
+    result = calculate_vniir_master_mix(
+        body.get("components", []),
+        body.get("total_rxn", 104),
+        body.get("reaction_volume_ul", 20),
+        body.get("dna_volume_ul", 4),
+        body.get("split_tubes", 2),
+    )
+    return JsonResponse(result)
+
+
+def _booking_time(value):
+    if not isinstance(value, str) or "T" not in value:
+        raise ValidationError("Укажите дату и время.")
+    try:
+        dt = datetime.fromisoformat(value)
+        return timezone.make_aware(dt) if timezone.is_naive(dt) else dt
+    except (ValueError, OverflowError) as exc:
+        raise ValidationError("Неверная дата или время.") from exc
+
+
+@staff_api("GET", "POST")
+def api_equipment(request, body=None):
+    if request.method == "POST":
+        instrument_id = body.get("instrument_id")
+        if type(instrument_id) is not int or not 0 < instrument_id < 2**63:
+            raise ValidationError("Выберите прибор.")
+        purpose = body.get("purpose", "")
+        if not isinstance(purpose, str) or not purpose.strip():
+            raise ValidationError("Укажите цель записи.")
+        booking = InstrumentBooking.objects.create(
+            instrument_id=instrument_id,
+            user=request.user,
+            start_time=_booking_time(body.get("start_time")),
+            end_time=_booking_time(body.get("end_time")),
+            purpose=purpose.strip(),
+        )
+        return JsonResponse({"id": booking.pk, "status": "booked"}, status=201)
+
+    instruments = [
+        {
+            "id": i.pk,
+            "name": i.name,
+            "code": i.code,
+            "room": i.room or "—",
+            "kind": i.get_kind_display(),
+            "gradient_axis": i.gradient_axis,
+            "gradient_label": i.get_gradient_axis_display(),
+            "status": i.status,
+            "status_label": i.get_status_display(),
+            "notes": i.notes,
+        }
+        for i in Instrument.objects.all()
+    ]
+    bookings = [
+        {
+            "id": b.pk,
+            "instrument_id": b.instrument_id,
+            "instrument": b.instrument.name,
+            "user": b.user.username,
+            "start_time": timezone.localtime(b.start_time).isoformat(),
+            "end_time": timezone.localtime(b.end_time).isoformat(),
+            "purpose": b.purpose,
+        }
+        for b in InstrumentBooking.objects.filter(end_time__gt=timezone.now())
+        .select_related("instrument", "user").order_by("start_time", "pk")[:100]
+    ]
+    return JsonResponse({
+        "instruments": instruments, "bookings": bookings,
+        "time_zone": timezone.get_current_timezone_name(),
+    })
+
+
+@staff_api("GET")
+def api_natcenter(request):
+    qs = NatCenterBatch.objects.select_related("sample", "extracted_by").prefetch_related(
+        Prefetch("aliquots", queryset=NatCenterAliquot.objects.select_related("storage_place", "source_block"))
+    )
+    status = request.GET.get("status", "")
+    if status:
+        qs = qs.filter(qc_status=status)
+    query = request.GET.get("q", "").strip()
+    if query:
+        qs = qs.annotate(sample_code=Concat("sample__series", Value(" №"), "sample__number"))
+        fields = (
+            "crop", "sample_code", "extraction_method", "extracted_by__username",
+            "aliquots__storage_place__name", "aliquots__source_block__name",
+            "aliquots__label", "aliquots__well_position",
+        )
+        # В SQLite LIKE без учёта регистра работает только для ASCII.
+        lookup = "icontains"
+        if connection.vendor == "sqlite":
+            lookup = "iregex"
+            query = re.escape(query)
+        conditions = Q()
+        for field in fields:
+            conditions |= Q(**{f"{field}__{lookup}": query})
+        qs = qs.filter(conditions).distinct()
+    paginator = Paginator(qs.order_by("-extracted_on", "-pk"), 25)
+    page = paginator.get_page(request.GET.get("page", 1))
+    batches = [
+        {
+            "id": b.pk,
+            "crop": b.crop,
+            "sample": b.sample.code,
+            "extraction_method": b.extraction_method,
+            "extracted_on": b.extracted_on.isoformat(),
+            "extracted_by": b.extracted_by.username,
+            "concentration_ng_ul": str(b.concentration_ng_ul) if b.concentration_ng_ul is not None else "—",
+            "ratio_260_280": str(b.ratio_260_280) if b.ratio_260_280 is not None else "—",
+            "ratio_260_230": str(b.ratio_260_230) if b.ratio_260_230 is not None else "—",
+            "qc_status": b.qc_status,
+            "qc_status_label": b.get_qc_status_display(),
+            "notes": b.notes,
+            "aliquots": [
+                {
+                    "id": a.pk,
+                    "label": a.label,
+                    "volume_ul": str(a.volume_ul),
+                    "concentration_ng_ul": str(a.concentration_ng_ul) if a.concentration_ng_ul is not None else "—",
+                    "storage_place": a.storage_place.name if a.storage_place_id else "—",
+                    "source_block": a.source_block.name if a.source_block_id else "—",
+                    "well_position": a.well_position or "—",
+                }
+                for a in b.aliquots.all()
+            ],
+        }
+        for b in page
+    ]
+    return JsonResponse({
+        "batches": batches,
+        "total": paginator.count,
+        "pages": paginator.num_pages,
+        "page": page.number,
+        "statuses": [{"value": value, "label": label} for value, label in NatCenterBatch.QCStatus.choices],
+    })
+
+
+@staff_api("GET")
+def api_knowledge(request):
+    module_filter = request.GET.get("module")
+    qs = KnowledgeArticle.objects.visible_to(request.user).select_related("author", "verified_by")
+    if module_filter:
+        qs = qs.verified().filter(Q(context_module=module_filter) | Q(context_module="all"))
+    articles = [
+        {
+            "id": a.pk,
+            "title": a.title,
+            "category": a.category,
+            "category_label": a.get_category_display(),
+            "context_module": a.context_module,
+            "kind": a.kind,
+            "kind_label": a.get_kind_display(),
+            "summary": a.summary,
+            "content": a.content,
+            "infographic_url": a.infographic_url,
+            "is_verified": a.is_confirmed,
+            "verified_by": a.verified_by.get_username() if a.is_confirmed else None,
+            "verified_at": a.verified_at.isoformat() if a.is_confirmed else None,
+            "author": a.author.username if a.author_id else "Лаборатория",
+        }
+        for a in qs
+    ]
+    return JsonResponse({"articles": articles})

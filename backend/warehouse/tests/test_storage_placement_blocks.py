@@ -6,12 +6,12 @@ from django.urls import reverse
 
 from lab.models import Audit, Lot, Movement, Sample, SourceBlock
 from lab.source_blocks8v import save_block, set_well, set_position
-from lab.test_storage8z import Storage8ZServiceTests
+from .test_storage_placement import Storage8ZFixtures
 
 
-class Storage8ZBlockPageTests(TestCase):
+class Storage8ZBlockPageTests(Storage8ZFixtures, TestCase):
     def setUp(self):
-        Storage8ZServiceTests.setUp(self)
+        super().setUp()
         self.client.force_login(self.user)
         self.block = SourceBlock(
             name="8Z source block",

@@ -625,9 +625,10 @@ class Preparation(Dated):
     autoclaved_at = models.DateTimeField('Когда отмечено автоклавирование', null=True, blank=True, editable=False)
 
     def complete(self, user=None):
+        from .preparation_access import can_manage_preparation_stock
         with transaction.atomic():
             p = Preparation.objects.select_for_update().get(pk=self.pk)
-            if user is not None and not warehouse(user):
+            if user is not None and not can_manage_preparation_stock(user):
                 raise ValidationError('Списывать реактивы и проводить приготовление по складу может только сотрудник с ролью «Склад» или «Руководители».')
             if p.processed:
                 raise ValidationError('Партия уже проведена по складу.')
@@ -1236,3 +1237,10 @@ from .source_blocks8v_models import SourceBlock, SourceBlockWell
 
 # LABCRM_ELECTROPHORESIS_MODELS
 from electrophoresis.models import ElectrophoresisGel, ElectrophoresisLane
+
+# LABCRM_LIMS_V4_MODELS
+from equipment.models import Instrument, InstrumentBooking
+from assays.models import AssaySetup, AssayComponent
+from natcenter.models import NatCenterBatch, NatCenterAliquot
+from knowledge.models import KnowledgeArticle
+from registry.models import MarkerDocument

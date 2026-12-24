@@ -3,12 +3,12 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from lab.models import Audit, Movement
-from lab.test_storage8z import Storage8ZServiceTests
+from .test_storage_placement import Storage8ZFixtures
 
 
-class Storage8ZPageTests(TestCase):
+class Storage8ZPageTests(Storage8ZFixtures, TestCase):
     def setUp(self):
-        Storage8ZServiceTests.setUp(self)
+        super().setUp()
         self.client.force_login(self.user)
         self.url = reverse(
             "admin:lab_storageplace_place8z", args=[self.target.pk]

@@ -1,7 +1,6 @@
 <template>
   <div>
     <h1>🧪 Приготовление растворов, буферов и автоклавирование</h1>
-    <p style="color: #64748b;">Папка разработчика: <code>frontend/src/modules/solutions/</code> ↔ <code>lab/domains/solutions/</code></p>
 
     <div class="card">
       <h3>Протоколы приготовления (СОП) ({{ protocols.length }})</h3>

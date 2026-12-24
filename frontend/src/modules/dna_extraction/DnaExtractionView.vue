@@ -1,7 +1,6 @@
 <template>
   <div>
     <h1>🧬 Выделение ДНК и постановка ПЦР</h1>
-    <p style="color: #64748b;">Папка разработчика: <code>frontend/src/modules/dna_extraction/</code> ↔ <code>lab/domains/dna_extraction/</code></p>
 
     <div class="card">
       <h3>Активные методики выделения ДНК и ПЦР ({{ protocols.length }})</h3>

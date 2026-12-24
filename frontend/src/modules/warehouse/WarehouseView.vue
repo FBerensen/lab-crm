@@ -1,7 +1,6 @@
 <template>
   <div>
     <h1>📦 Склад и хранение реактивов</h1>
-    <p style="color: #64748b;">Папка разработчика: <code>frontend/src/modules/warehouse/</code> ↔ <code>lab/domains/warehouse/</code></p>
 
     <div class="card">
       <h3>Партии на складе ({{ lots.length }})</h3>
@@ -32,7 +31,7 @@
             <td>{{ lot.released ? '✅ Допущен' : '⏳ На проверке' }}</td>
           </tr>
           <tr v-if="!lots.length">
-            <td colspan="9" style="color: #64748b;">Нет записей или сервер Django не запущен на 127.0.0.1:8000</td>
+            <td colspan="9" style="color: #64748b;">Партий на складе пока нет</td>
           </tr>
         </tbody>
       </table>

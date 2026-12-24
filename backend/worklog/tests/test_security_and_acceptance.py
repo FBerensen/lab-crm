@@ -52,6 +52,7 @@ class SecurityAndModularChecklistTests(TestCase):
         req.user = self.employee_user
         prep_admin = admin.site._registry[Preparation]
         self.assertFalse(prep_admin.has_add_permission(req))
+        self.assertTrue(admin.site._registry[TaskEvent].has_add_permission(req))
 
         req.user = self.warehouse_user
         self.assertTrue(prep_admin.has_add_permission(req))
@@ -99,5 +100,6 @@ class SecurityAndModularChecklistTests(TestCase):
         lane = ElectrophoresisLane.objects.create(gel=gel, lane_number=1, sample=sample, band_size_bp="450")
         self.assertEqual(gel.lanes.count(), 1)
         self.assertEqual(lane.band_size_bp, "450")
+        self.client.force_login(self.employee_user)
         res = self.client.get("/api/electrophoresis/")
         self.assertEqual(res.status_code, 200)

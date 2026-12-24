@@ -14,6 +14,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import escape, format_html
 
+from .preparation_access import can_manage_preparation_stock
 from .models import (
     Project, Sample, Task, TaskEvent, WorkLog, Lot,
     Movement, Preparation, Component, Report, Audit,
@@ -197,8 +198,7 @@ class TaskEventAdmin(CaptureAdmin):
     readonly_fields = ("actor", "created_at")
 
     def has_add_permission(self, request):
-        from .preparation_access import can_manage_preparation_stock
-        return can_manage_preparation_stock(request.user)
+        return request.user.is_active and request.user.is_staff
 
 
 @admin.register(WorkLog)
@@ -532,7 +532,7 @@ def complete_preparation(modeladmin, request, queryset):
                 .get(pk=selected_ids[0])
             )
 
-            if not warehouse(request.user) or not modeladmin.has_change_permission(
+            if not can_manage_preparation_stock(request.user) or not modeladmin.has_change_permission(
                 request, preparation
             ):
                 modeladmin.message_user(
@@ -660,7 +660,7 @@ class PreparationAdmin(CaptureAdmin):
         return actions
 
     def has_add_permission(self, request):
-        return request.user.is_active and request.user.is_staff
+        return can_manage_preparation_stock(request.user)
 
     def has_change_permission(self, request, obj=None):
         if not request.user.is_active or not request.user.is_staff:
@@ -1386,3 +1386,16 @@ _install_storage8z(admin.site)
 # LABCRM_ELECTROPHORESIS_ADMIN
 from electrophoresis.admin import install as _install_electrophoresis
 _install_electrophoresis(admin.site)
+
+# LABCRM_LIMS_V4_ADMIN
+from equipment.admin import install as _install_equipment
+_install_equipment(admin.site)
+
+from assays.admin import install as _install_assays
+_install_assays(admin.site)
+
+from natcenter.admin import install as _install_natcenter
+_install_natcenter(admin.site)
+
+from knowledge.admin import install as _install_knowledge
+_install_knowledge(admin.site)

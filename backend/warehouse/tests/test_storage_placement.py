@@ -11,8 +11,9 @@ from lab.models import Audit, Lot, Movement, Project, Sample, StoragePlace
 from lab.storage8z import place_material
 
 
-class Storage8ZServiceTests(TestCase):
+class Storage8ZFixtures:
     def setUp(self):
+        super().setUp()
         self.user = get_user_model().objects.create_superuser(
             username="storage8z_admin",
             email="storage8z@example.invalid",
@@ -35,6 +36,8 @@ class Storage8ZServiceTests(TestCase):
             initial_quantity=Decimal("12.5"), released=True,
         )
 
+
+class Storage8ZServiceTests(Storage8ZFixtures, TestCase):
     def move(self, group="samples", obj=None, **kwargs):
         obj = obj or self.sample
         params = {"expected_place_id": self.source.pk}

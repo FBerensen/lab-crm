@@ -3,6 +3,9 @@ from lab.presentation import compact_number
 
 GROUPS = (
     ('lab_work', 'Проекты и работа', ('Project', 'Task', 'WorkLog', 'TaskEvent', 'Report')),
+    ('lab_assays', 'Постановки ПЦР и рестрикции', ('AssaySetup',)),
+    ('lab_equipment', 'Приборы и запись', ('Instrument', 'InstrumentBooking')),
+    ('lab_natcenter', 'Наццентр (культуры, ДНК, аликвоты)', ('NatCenterBatch',)),
     ('lab_samples', 'Образцы и пробы', ('Sample', 'MaterialPassport', 'SourceBlock')),
     ('lab_dna', 'Выделение ДНК и методики', ('LaboratoryProtocol', 'LaboratoryProtocolRun', 'TaskMaterialPlan')),
     ('lab_electrophoresis', 'Форезы (электрофорез)', ('ElectrophoresisGel',)),
@@ -11,6 +14,7 @@ GROUPS = (
         'BufferName', 'PreparationProtocol', 'PreparationCalculator',
         'Preparation', 'PreparationDraftSelection', 'Autoclaving',
     )),
+    ('lab_knowledge', 'База знаний и лайфхаки', ('KnowledgeArticle',)),
     ('lab_reference', 'Справочники и управление', ('ProductCategory', 'Audit')),
 )
 

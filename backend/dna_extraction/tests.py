@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connections, connection
-from django.test import TestCase, TransactionTestCase, RequestFactory
+from django.test import skipUnlessDBFeature, TestCase, TransactionTestCase, RequestFactory
 from django.utils import timezone
 from django.contrib.auth import get_user_model
 from lab.test_stage6a import Fixtures
@@ -160,6 +160,7 @@ class Stage6B2Tests(Data,TestCase):
         self.assertEqual(row["uncovered"],Decimal("10"))
 
 
+@skipUnlessDBFeature("has_select_for_update")
 class Stage6B2ClosingRaceTests(Fixtures,TransactionTestCase):
     def test_approval_and_new_pending_expense_serialize(self):
         TaskEvent.objects.create(task=self.task,actor=self.executor,action="accept")

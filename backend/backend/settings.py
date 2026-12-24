@@ -2,12 +2,22 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Для локального запуска на компьютере работает сразу без .env,
 # а для продакшена читает переменные окружения.
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-local-dev-labcrm-secret-key-2026-change-in-prod")
 DEBUG = os.getenv("DJANGO_DEBUG", "1") == "1"
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "").strip()
+if DEBUG and not SECRET_KEY:
+    SECRET_KEY = "django-insecure-local-dev-labcrm-secret-key-2026-change-in-prod"
+if not DEBUG and (
+    len(SECRET_KEY) < 50 or SECRET_KEY.startswith(("django-insecure-", "REPLACE_WITH_"))
+):
+    raise ImproperlyConfigured("Задайте уникальный DJANGO_SECRET_KEY длиной от 50 символов.")
+
+CSRF_FAILURE_VIEW = "api.access.csrf_failure"
 
 ALLOWED_HOSTS = [
     h.strip()
@@ -19,7 +29,7 @@ CSRF_TRUSTED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         "CSRF_TRUSTED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000" if DEBUG else "",
     ).split(",")
     if origin.strip()
 ]
@@ -77,7 +87,7 @@ WSGI_APPLICATION = "backend.wsgi.application"
 
 TEMPLATES = [{
     "BACKEND": "django.template.backends.django.DjangoTemplates",
-    "DIRS": [BASE_DIR / "templates8b"],
+    "DIRS": [BASE_DIR / "lab" / "templates"],
     "APP_DIRS": True,
     "OPTIONS": {
         "context_processors": [
@@ -124,6 +134,8 @@ USE_TZ = True
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage" if DEBUG else "whitenoise.storage.CompressedManifestStaticFilesStorage"},
@@ -133,8 +145,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 MIGRATION_MODULES = {"lab": "lab.migrations"}
 
 # Настройки безопасности HTTPS за прокси (Issue #2)
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-USE_X_FORWARDED_HOST = os.getenv("USE_X_FORWARDED_HOST", "1" if not DEBUG else "0") == "1"
+if os.getenv("TRUST_PROXY", "0") == "1":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = os.getenv("USE_X_FORWARDED_HOST", "0") == "1"
 
 SESSION_COOKIE_AGE = 8 * 60 * 60
 SESSION_COOKIE_HTTPONLY = True

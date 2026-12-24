@@ -1,8 +1,9 @@
 import re
 from decimal import Decimal
 from unittest.mock import patch
+from django.contrib import admin
 from django.db import connection
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from lab.test_stage7v import Data
 from lab.models import Preparation,Component,Lot,Movement,Audit,PreparationProtocolComponent
@@ -80,8 +81,6 @@ class ReadinessTests(Data,TestCase):
         response=self.client.post(reverse("admin:lab_preparation_readiness",args=[p.pk]),{})
         self.assertEqual(response.status_code,405)
     def test_read_access_follows_existing_permission_without_change_grant(self):
-        from django.contrib import admin
-        from django.test import RequestFactory
         p=self.ready();self.client.force_login(self.student)
         request=RequestFactory().get("/");request.user=self.student
         ma=admin.site._registry[Preparation]
@@ -92,7 +91,19 @@ class ReadinessTests(Data,TestCase):
         if allowed:self.assertContains(response,"нет")
     def test_model_and_action_not_replaced(self):
         import inspect
-        from lab import admin as lab_admin
-        self.assertIn("ensure_facts_confirmed",inspect.getsource(Preparation.complete))
-        self.assertNotIn("preparation_readiness",inspect.getsource(Preparation.complete))
-        self.assertIn("preparation.complete()",inspect.getsource(lab_admin.complete_preparation))
+        from lab.admin import complete_preparation
+
+        self.assertIn("ensure_facts_confirmed", inspect.getsource(Preparation.complete))
+        self.assertNotIn("preparation_readiness", inspect.getsource(Preparation.complete))
+        preparation = self.ready()
+        request = RequestFactory().post("/")
+        request.user = self.leader
+        model_admin = admin.site._registry[Preparation]
+        with (
+            patch.object(Preparation, "complete", autospec=True, side_effect=Preparation.complete) as complete,
+            patch.object(model_admin, "message_user"),
+        ):
+            complete_preparation(model_admin, request, Preparation.objects.filter(pk=preparation.pk))
+        complete.assert_called_once_with(preparation, user=request.user)
+        preparation.refresh_from_db()
+        self.assertTrue(preparation.processed)

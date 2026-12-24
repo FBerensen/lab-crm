@@ -1,7 +1,6 @@
 <template>
   <div>
     <h1>📋 Задачи и журнал работ</h1>
-    <p style="color: #64748b;">Папка разработчика: <code>frontend/src/modules/worklog/</code> ↔ <code>lab/domains/worklog/</code></p>
 
     <div class="card">
       <h3>Текущие задачи ({{ tasks.length }})</h3>

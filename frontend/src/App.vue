@@ -1,88 +1,124 @@
 <template>
-  <div style="display: flex; min-height: 100vh;">
-    <aside style="width: 280px; background: #0f172a; color: #f8fafc; padding: 20px; display: flex; flex-direction: column; gap: 8px;">
-      <div style="padding-bottom: 14px; border-bottom: 1px solid #1e293b; margin-bottom: 8px;">
-        <h2 style="margin: 0; font-size: 20px;">🧬 LabCRM</h2>
-        <div style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap;">
-          <span style="background: #065f46; color: #a7f3d0; font-size: 11px; padding: 2px 8px; border-radius: 99px;">Django 5.2 Backend</span>
-          <span style="background: #1e40af; color: #bfdbfe; font-size: 11px; padding: 2px 8px; border-radius: 99px;">Vue 3 Frontend</span>
+  <div v-if="session?.authenticated" class="workspace">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">L</span>
+        LabCRM
+        <button class="menu-button" :aria-expanded="menuOpen" aria-controls="sections"
+                @click="menuOpen = !menuOpen">{{ menuOpen ? 'Закрыть' : 'Меню' }}</button>
+      </div>
+      <div id="sections" class="sections" :class="{ open: menuOpen }">
+        <nav aria-label="Разделы лаборатории">
+          <router-link v-for="item in modules" :key="item.name" :to="item.path"
+                       @click="menuOpen = false">{{ item.meta.title }}</router-link>
+        </nav>
+        <div class="account">
+          <a :href="session.admin_url">Администрирование ↗</a>
+          <form method="post" :action="session.logout_url">
+            <input type="hidden" name="csrfmiddlewaretoken" :value="session.csrf_token" />
+            <input type="hidden" name="next" value="/" />
+            <strong>{{ session.username }}</strong>
+            <button type="submit">Выйти</button>
+          </form>
         </div>
       </div>
-
-      <router-link
-        v-for="item in navItems"
-        :key="item.to"
-        :to="item.to"
-        style="color: #cbd5e1; text-decoration: none; padding: 10px 12px; border-radius: 8px; display: block;"
-        active-class="active-nav"
-      >
-        <div style="font-weight: 600; font-size: 14px;">{{ item.title }}</div>
-        <div style="color: #64748b; font-size: 11px; margin-top: 2px;">{{ item.folder }}</div>
-      </router-link>
-
-      <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid #1e293b; font-size: 13px;">
-        <a href="http://127.0.0.1:8000/admin/" target="_blank" style="color: #38bdf8; text-decoration: none; display: block; margin-bottom: 6px;">
-          ⚙️ Открыть Django Admin ↗
-        </a>
-        <a href="http://127.0.0.1:8000/api/overview/" target="_blank" style="color: #94a3b8; text-decoration: none; display: block;">
-          🔌 JSON API Overview ↗
-        </a>
-      </div>
     </aside>
-
-    <main style="flex: 1; padding: 28px; overflow-x: auto;">
-      <router-view />
+    <main class="content">
+      <div v-if="loadError" role="alert" class="card error">
+        {{ loadError }} <button @click="reloadPage">Повторить</button>
+      </div>
+      <router-view v-else />
     </main>
   </div>
+  <main v-else class="welcome">
+    <section class="welcome-panel">
+      <div class="brand"><span class="brand-icon" aria-hidden="true">L</span> LabCRM</div>
+      <h1>Лабораторная CRM</h1>
+      <template v-if="session">
+        <p>Для доступа к журналам и записям войдите под своей учётной записью сотрудника.</p>
+        <a class="primary" :href="loginUrl">Войти в систему <span aria-hidden="true">→</span></a>
+      </template>
+      <template v-else-if="loadError">
+        <p role="alert" class="error">{{ loadError }}</p>
+        <button class="primary" @click="loadSession">Повторить</button>
+      </template>
+      <p v-else role="status">Проверяем доступ…</p>
+    </section>
+  </main>
 </template>
 
 <script setup>
-const navItems = [
-  { to: '/warehouse', title: '📦 Склад и хранение', folder: 'modules/warehouse/' },
-  { to: '/solutions', title: '🧪 Приготовление растворов', folder: 'modules/solutions/' },
-  { to: '/dna-extraction', title: '🧬 Выделение ДНК и ПЦР', folder: 'modules/dna_extraction/' },
-  { to: '/electrophoresis', title: '⚡ Форезы (Электрофорез)', folder: 'modules/electrophoresis/' },
-  { to: '/samples', title: '🌱 Образцы и блоки A1–H12', folder: 'modules/samples/' },
-  { to: '/worklog', title: '📋 Задачи и журнал работ', folder: 'modules/worklog/' }
-]
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { modules } from './router'
+import { loadError, loadSession, session } from './services/api'
+
+const route = useRoute()
+const menuOpen = ref(false)
+const loginUrl = computed(() => `${session.value.login_url}?next=${encodeURIComponent(route.fullPath)}`)
+const reloadPage = () => window.location.reload()
+watch(() => route.path, () => {
+  menuOpen.value = false
+  loadError.value = ''
+})
+onMounted(loadSession)
 </script>
 
 <style>
-.active-nav {
-  background: #1e293b !important;
-  color: #ffffff !important;
-  border-left: 4px solid #38bdf8;
+.workspace { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+.sidebar { background: #102537; color: #fff; padding: 22px 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 750; letter-spacing: -.5px; }
+.brand-icon {
+  display: grid; place-items: center; width: 34px; height: 34px; color: #0c3034;
+  border-radius: 10px 10px 3px 10px; background: #68e0ca; font-weight: 850;
 }
-.card {
-  background: #ffffff;
-  border-radius: 10px;
-  padding: 20px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-  margin-bottom: 20px;
+.sections { display: flex; flex-direction: column; min-height: calc(100vh - 100px); }
+.sidebar nav { display: grid; gap: 3px; margin: 28px 0; }
+.sidebar a, .sidebar button {
+  color: #d3e2ed; font-size: 14px; font-weight: 500; text-decoration: none; line-height: 1.4;
 }
-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: #fff;
-  border-radius: 8px;
-  overflow: hidden;
+.sidebar nav a { padding: 10px; border-radius: 7px; }
+.sidebar nav a:hover { background: #213e50; }
+.sidebar nav .router-link-active { background: #19444b; color: #96f4d9; box-shadow: inset 3px 0 #68e0ca; }
+.sidebar button { cursor: pointer; border: 0; background: none; padding: 5px 0; text-decoration: underline; }
+.menu-button { display: none; margin-left: auto; }
+.account { margin-top: auto; border-top: 1px solid #335164; padding: 16px 8px 0; }
+.account form { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.account strong { overflow-wrap: anywhere; font-size: 14px; }
+.content { min-width: 0; padding: clamp(16px, 2vw, 32px); overflow-x: auto; }
+.content h1 { font-size: clamp(22px, 2vw, 30px); margin: 0 0 24px; }
+.welcome { display: grid; place-items: center; min-height: 100vh; background: #edf4f6; padding: 16px; box-sizing: border-box; }
+.welcome-panel {
+  background: #fff; max-width: 350px; padding: clamp(24px, 5vw, 42px); border-radius: 18px;
+  box-shadow: 0 10px 32px #12334412; border: 1px solid #dce7eb;
 }
-th, td {
-  padding: 10px 14px;
-  border-bottom: 1px solid #e2e8f0;
-  text-align: left;
-  font-size: 14px;
+.welcome h1 { margin: 36px 0 8px; font-size: 26px; letter-spacing: -.6px; }
+.welcome p { margin: 0 0 24px; line-height: 1.55; color: #475569; }
+.primary {
+  display: inline-flex; gap: 16px; justify-content: center; border: none; align-items: center;
+  background: #08695e; color: white; text-decoration: none; border-radius: 8px; padding: 12px 18px;
+  font: inherit; font-weight: 600; cursor: pointer;
 }
-th {
-  background: #f8fafc;
-  color: #475569;
-  font-weight: 600;
+.primary:hover { background: #09574f; }
+.primary:disabled { opacity: .6; cursor: default; }
+.error, .welcome .error { color: #9f1239; }
+.card { background: #fff; border: 1px solid #e1e9ee; border-radius: 12px; padding: 20px; margin-bottom: 20px; overflow-x: auto; }
+.card h3 { margin-top: 0; font-size: 17px; }
+table { width: 100%; border-collapse: collapse; background: #fff; }
+th, td { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: left; font-size: 14px; }
+th { background: #f8fafc; color: #475569; font-weight: 600; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+@media (max-width: 800px) {
+  .workspace { display: block; }
+  .sidebar { padding: 14px 18px; }
+  .menu-button { display: inline-block; }
+  .sections { display: none; min-height: auto; }
+  .sections.open { display: flex; }
+  .card { padding: 14px; }
 }
-.badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 99px;
-  font-size: 12px;
-  font-weight: 600;
+@media print {
+  .sidebar { display: none; }
+  .workspace { display: block; }
+  .content, .card { overflow: visible; padding: 0; }
 }
 </style>

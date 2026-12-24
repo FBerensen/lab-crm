@@ -1,7 +1,8 @@
 <template>
   <div>
     <h1>⚡ Форезы (Гель-электрофорез и контроль качества ДНК/ПЦР)</h1>
-    <p style="color: #64748b;">Папка разработчика: <code>frontend/src/modules/electrophoresis/</code> ↔ <code>lab/domains/electrophoresis/</code></p>
+
+    <ContextualTips module="electrophoresis" />
 
     <div class="card" v-for="gel in gels" :key="gel.id">
       <h3>Форез #{{ gel.id }} · {{ gel.actual_day }} · Агароза {{ gel.agarose_percent }}% ({{ gel.voltage_v }} В, {{ gel.duration_min }} мин)</h3>
@@ -42,6 +43,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { fetchApi } from '../../services/api'
+import ContextualTips from '../../components/ContextualTips.vue'
 
 const gels = ref([])
 onMounted(async () => {

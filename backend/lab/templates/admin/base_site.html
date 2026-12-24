@@ -1,0 +1,14 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrahead %}
+  {{ block.super }}
+  {% if not is_popup and has_permission and is_nav_sidebar_enabled %}
+    <script src="{% static 'lab/js/navigation8b_init.js' %}" data-section="{{ lab8b_section_key }}"></script>
+    <script defer id="lab8b-navigation-data" src="{% static 'lab/js/navigation8b.js' %}"
+            data-lab-root="{{ lab8b_lab_url }}"
+            data-section-url="{{ lab8b_section_url }}"
+            data-section-title="{{ lab8b_section_name }}"
+            data-model-url="{{ lab8b_active_model_url }}"></script>
+  {% endif %}
+{% endblock %}

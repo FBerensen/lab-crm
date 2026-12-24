@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.contrib import admin
 from django.core.exceptions import ValidationError,PermissionDenied
 from django.db import connections
-from django.test import TestCase,TransactionTestCase,RequestFactory
+from django.test import skipUnlessDBFeature, TestCase,TransactionTestCase,RequestFactory
 from django.urls import reverse
 from lab.test_stage6a import Fixtures
 from lab.models import (BufferName,PreparationProtocol,PreparationProtocolComponent,ProductCategory,StoragePlace,
@@ -148,6 +148,7 @@ class DraftTests(Data,TestCase):
         ensure_facts_confirmed(p)
         self.assertFalse(PreparationDraftSelection.objects.exists())
 
+@skipUnlessDBFeature("has_select_for_no_key_update")
 class DraftConcurrencyTests(Data,TransactionTestCase):
     def test_two_create_requests_make_one_preparation(self):
         from django.contrib.auth import get_user_model

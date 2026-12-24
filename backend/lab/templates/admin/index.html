@@ -1,0 +1,14 @@
+{% extends "admin/index.html" %}
+{% load i18n %}
+
+{% block nav-breadcrumbs %}
+  <nav aria-label="{% translate 'Breadcrumbs' %}">
+    <div class="breadcrumbs" data-labcrm-home-breadcrumb="8b3">
+      <a href="{{ lab8b_lab_url }}">Начало</a> &rsaquo; {{ title }}
+    </div>
+  </nav>
+{% endblock %}
+
+{% block nav-sidebar %}
+  {% include "admin/nav_sidebar.html" %}
+{% endblock %}
