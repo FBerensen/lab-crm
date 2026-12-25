@@ -1,5 +1,5 @@
 from django.urls import path
-from natcenter import goals, notifications, personal, progress, registration, statistics, tracking, work_totals
+from natcenter import dashboard, goals, notifications, personal, progress, registration, statistics, tracking, work_totals
 from registry import views as registry
 from . import access, views
 
@@ -26,6 +26,7 @@ urlpatterns = [
     path("natcenter/stage/", tracking.mark_stage, name="natcenter_stage"),
     path("natcenter/summary-work/", work_totals.journal, name="natcenter_totals"),
     path("natcenter/stats/", statistics.summary, name="natcenter_stats"),
+    path("natcenter/dashboard/", dashboard.dashboard, name="natcenter_dashboard"),
     path("natcenter/stats/person/", statistics.person, name="natcenter_stats_person"),
     path("natcenter/stats/samples/", progress.samples, name="natcenter_stats_samples"),
     path("natcenter/goals/", goals.annual, name="natcenter_goals"),

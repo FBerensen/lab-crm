@@ -63,7 +63,8 @@ class MonthlySummaryTests(TestCase):
             )
             report.participants.add(self.author, self.colleague)
 
-        text = monthly.build(first)
+        with self.assertNumQueries(6):
+            text = monthly.build(first)
         self.assertNotIn("private_", text)
         cards, rest = text.split("Общие объёмы без кодов за месяц")
         volume, snapshot = rest.split("Состояние журнала")
@@ -81,6 +82,25 @@ class MonthlySummaryTests(TestCase):
         for label in ("Завершено", "В процессе", "Не начато", "С неудачными отметками"):
             self.assertIn(f"{label} — 1", snapshot)
         self.assertIn("Фиксация — выполнено 1, без отметки 2, не удалось 1.", snapshot)
+
+    def test_monthly_totals_match_dashboard_for_work_recorded_on_behalf_of_others(self):
+        day = date(2024, 2, 2)
+        missing, credited = self.batch(1), self.batch(2)
+        for batch in (missing, credited):
+            event = self.mark(batch, "fixation", day)
+            event.actor_participated = False
+            event.save(update_fields=["actor_participated"])
+            if batch == credited:
+                event.teammates.add(self.colleague)
+        self.mark(credited, "measurement", day).teammates.add(self.colleague)
+
+        start, end = monthly.statistics._bounds({"start": day.isoformat(), "end": day.isoformat()})
+        with self.assertNumQueries(3):
+            totals, volume = monthly._monthly_counts(day, day, start, end)
+        _, _, dashboard, work = monthly.statistics.dashboard_activity(start, end)
+        self.assertEqual(totals, {key: dashboard[key] for key in totals})
+        self.assertEqual(volume, work["totals"])
+        self.assertEqual((totals["done"], totals["samples"], totals["fixation"]), (2, 1, 1))
 
     def test_annual_goal_uses_report_year_and_does_not_show_negative_remainder(self):
         goal = NatCenterAnnualGoal.objects.create(year=2023, target=4, revision=1, updated_by=self.author)

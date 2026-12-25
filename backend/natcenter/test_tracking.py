@@ -435,6 +435,51 @@ class TrackingTests(TestCase):
         self.assertEqual((page["total"], page["pages"], len(page["rows"])), (26, 2, 1))
         self.assertEqual(page["counts"]["measurement"], 26)
 
+    def test_journal_reuses_totals_and_prefetches_people_once_per_page(self):
+        batches = Batch.objects.bulk_create([
+            Batch(crop=self.primary.crop, intake_code=f"Код-{i}", registered_by=self.member,
+                  accession=self.primary, extracted_on=None)
+            for i in range(26)
+        ])
+        for batch in batches:
+            event = Event.objects.create(batch=batch, actor=self.lead, stage="germination", status="done")
+            event.teammates.add(self.member, self.other)
+        # У последней карточки другая культура и тот же номер в каталоге.
+        Batch.objects.create(crop=self.secondary.crop, intake_code="Другая", accession=self.secondary,
+                             extracted_on=None)
+        self.client.force_login(self.lead)
+        for page, size in [(1, 25), (2, 1)]:
+            # Сессия, пользователь, роль, сводка, страница, события, коллеги, наличие справочника.
+            with self.assertNumQueries(8) as queries:
+                data = self.board(q="ПШЕНИЦА", filter="unfinished", page=page)
+            self.assertEqual((data["page"], data["pages"], len(data["rows"])), (page, 2, size))
+            self.assertEqual(data["total"], 26)
+            self.assertEqual(data["counts"]["unfinished"], data["total"])
+            self.assertEqual(data["counts"]["germination"], 0)
+            self.assertEqual(data["rows"][0]["registered_by"], self.member.username)
+            self.assertEqual(data["rows"][0]["marks"]["germination"]["team_ids"],
+                             sorted([self.member.pk, self.other.pk]))
+            counts = [query["sql"] for query in queries if "COUNT(" in query["sql"]]
+            self.assertEqual(len(counts), 1)
+            self.assertEqual(counts[0].count("SELECT"), 1)
+        with self.assertNumQueries(5):
+            empty = self.board(filter="complete")
+        self.assertEqual((empty["page"], empty["pages"], empty["total"], empty["rows"]), (1, 1, 0, []))
+        self.assertEqual(empty["counts"]["all"], 27)
+
+    def test_current_marks_override_legacy_columns_and_multiple_failures_count_once(self):
+        batch = Batch.objects.create(sample=self.sample, crop="Тест", extracted_by=self.lead, concentration_ng_ul=0)
+        for stage, status in [("extraction", "pending"), ("measurement", "failed"), ("fixation", "failed")]:
+            Event.objects.create(batch=batch, actor=self.member, stage=stage, status=status)
+        Event.objects.create(batch=batch, actor=self.member, stage="extraction", status="done", current=False)
+        data = self.board(q="nc №1", filter="failed")
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["counts"], dict(all=1, complete=0, failed=1, unfinished=1, germination=1,
+                                              fixation=1, extraction=1, measurement=1, unverified=1))
+        self.assertEqual(data["rows"][0]["marks"]["measurement"]["status"], "failed")
+        self.assertEqual(data["rows"][0]["marks"]["extraction"]["status"], "pending")
+        self.assertEqual(self.board(filter="extraction")["total"], 1)
+
 
 @skipUnlessDBFeature("has_select_for_update")
 class ConcurrentMarksTests(TransactionTestCase):

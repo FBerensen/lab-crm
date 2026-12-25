@@ -59,7 +59,7 @@ def _choices():
     return choices
 
 
-def plan_for_year(year):
+def plan_for_year(year, *, include_choices=True):
     """План и фактические показатели для API и отчётов руководителей."""
     # Версия и подцели читаются в одном запросе, даже если план редактируют одновременно.
     rows = list(Plan.objects.filter(year=year).order_by("crops__pk").values(
@@ -68,7 +68,7 @@ def plan_for_year(year):
     ))
     plan = rows[0] if rows else {}
     monthly, completed = _progress(year)
-    choices = _choices()
+    choices = _choices() if include_choices else {}
     goals = []
     for row in rows:
         key = row["crops__crop_key"]

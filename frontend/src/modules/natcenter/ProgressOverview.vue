@@ -1,7 +1,7 @@
 <template>
   <div class="overview">
     <section class="card">
-      <h3>Состояние образцов</h3>
+      <h3><UiIcon name="pie" />Состояние образцов</h3>
       <p>Весь журнал на сегодня</p>
       <div v-if="counts.all" class="summary">
         <button class="ring" :style="{ background: gradient }" :aria-label="'Все образцы · ' + counts.all"
@@ -17,7 +17,7 @@
       <p v-else>В журнале пока нет образцов.</p>
     </section>
     <section class="card">
-      <h3>Этапы по образцам</h3>
+      <h3><UiIcon name="chart" />Этапы по образцам</h3>
       <p>Нажмите на число, чтобы увидеть образцы и исполнителей.</p>
       <div class="matrix">
         <span></span>
@@ -30,7 +30,7 @@
                  :style="{width: share(progress.stages[s.id][status], counts.all) + '%'}"></i>
             </div>
           </div>
-          <button v-for="status in statuses" :key="status" :disabled="!progress.stages[s.id][status]"
+          <button v-for="status in statuses" :key="status" :data-status="status" :disabled="!progress.stages[s.id][status]"
                   :aria-label="[s.title, statusLabels[status], progress.stages[s.id][status]].join(' · ')"
                   @click="show(s.id + ':' + status, s.title + ' · ' + statusLabels[status])">
             {{ number(progress.stages[s.id][status]) }}
@@ -42,6 +42,7 @@
 </template>
 <script setup>
 import { computed } from 'vue'
+import UiIcon from '../../components/UiIcon.vue'
 import { number, share } from './insights'
 import { stages, statusLabels } from './stages'
 const props = defineProps({ progress: Object })
@@ -64,12 +65,13 @@ const gradient = computed(() => {
 </script>
 <style scoped>
 .overview {
-  --complete: #078375; --started: #5485d4; --untouched: #d3dee6; --failed: #dc8140;
+  --complete: #089786; --started: #4676dc; --untouched: #d6e0e9; --failed: #ea8944;
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: 16px;
   font-variant-numeric: tabular-nums;
 }
 .card { margin-bottom: 0; container-type: inline-size; }
-h3 { margin-bottom: 6px; }
+h3 { margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+h3 .ui-icon { color: #087c71; width: 20px; height: 20px; }
 p, .matrix span { color: #526576; font-size: 13px; margin: 0 0 14px; line-height: 1.4; }
 button {
   background: none; padding: 6px; border: 0; cursor: pointer; border-radius: 6px; color: inherit; font: inherit;
@@ -97,13 +99,22 @@ i { display: inline-block; flex-shrink: 0; width: 9px; height: 9px; border-radiu
 .matrix span { margin: 0; line-height: 1.2; text-align: center; font-size: 12px; }
 .matrix span i { margin-right: 5px; }
 .matrix button { font-weight: 650; color: #08695e; }
-.matrix button:enabled:hover { text-decoration: underline; }
+.matrix button:enabled { background: #ebf8f6; margin: 0 10%; }
+.matrix button:enabled[data-status=pending] { color: #374e6a; background: #f0f4f9; }
+.matrix button:enabled[data-status=failed] { color: #984504; background: #fff3e4; }
+.matrix button:enabled:hover { box-shadow: inset 0 0 0 1px currentColor; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  .track { transform-origin: left; animation: expand-track .4s ease-out; }
+  .ring { animation: appear .34s ease-out; }
+  .legend button:enabled:hover { transform: translateX(2px); }
+}
 .matrix button:disabled { font-weight: 400; color: #64748b; }
 .stage { font-size: 13px; font-weight: 550; }
 .track { background: #e6ecf1; display: flex; height: 6px; margin: 6px 6px 0 0; border-radius: 4px; overflow: hidden; }
 .track i { border-radius: 0; }
 @container (max-width: 355px) {
   .matrix { grid-template-columns: minmax(0, 1fr) repeat(3, 21%); }
+  .matrix button:enabled { margin: 0 2px; padding-inline: 1px; }
   .matrix span { font-size: 11px; overflow-wrap: anywhere; hyphens: auto; }
   .matrix span i { display: block; margin: 0 auto 4px; }
   .stage, .legend button { font-size: 12px; }

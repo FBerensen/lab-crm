@@ -63,6 +63,10 @@ def session(request):
     if staff:
         data["admin_url"] = reverse("admin:index")
         data["natcenter_supervisor"] = lead(request.user)
+        if data["natcenter_supervisor"]:
+            data["reports_unread"] = request.user.natcenter_inbox.filter(
+                read_at__isnull=True, recipient__groups__name="Руководители",
+            ).count()
         if request.user.is_superuser:
             data["laboratories_url"] = reverse("admin:lab_laboratory_changelist")
             data["account_url"] = reverse("admin:auth_user_change", args=[request.user.pk])

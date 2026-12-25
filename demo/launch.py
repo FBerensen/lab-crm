@@ -163,10 +163,12 @@ def check(base, entry):
 
     assert not json.loads(get("api/session/"))["authenticated"]
     assert "Демоверсия" in get(entry).decode()
-    assert json.loads(get("api/session/"))["natcenter_supervisor"]
-    assert json.loads(get("api/natcenter/goals/"))["target"] == 1000
-    assert json.loads(get("api/natcenter/stats/samples/?filter=counts"))["counts"]["complete"] == 53
-    assert len(json.loads(get("api/natcenter/stats/"))["rows"]) == 3
+    session = json.loads(get("api/session/"))
+    assert session["natcenter_supervisor"] and session["reports_unread"] == 1
+    dashboard = json.loads(get("api/natcenter/dashboard/"))
+    assert dashboard["plan"]["target"] == 1000
+    assert dashboard["progress"]["counts"]["complete"] == 53
+    assert len(dashboard["stats"]["rows"]) == 3
     assert json.loads(get("api/natcenter/notifications/"))["unread"] == 1
     assert get("static/admin/css/base.css")
     assert get("assets/" + next((DIST / "assets").glob("index-*.js")).name)

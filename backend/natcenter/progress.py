@@ -1,7 +1,6 @@
 """Текущее состояние карточек и завершение работ за период."""
 from django.core.exceptions import ValidationError
-from django.core.paginator import Paginator
-from django.db.models import Case, CharField, Count, FilteredRelation, Prefetch, Q, Value, When
+from django.db.models import Count, Q
 from django.db.models.functions import Coalesce, Greatest
 from django.http import JsonResponse
 from django.utils import timezone
@@ -17,24 +16,9 @@ PAGE_SIZE = 12
 
 
 def _batches():
-    # Уникальность действующей отметки на этап сохраняет одну строку на карточку.
-    # Соединяем каждый этап один раз для всех счётчиков и даты завершения.
-    joins = {}
-    statuses = {}
-    legacy = {Stage.EXTRACTION: "extracted_on", Stage.MEASUREMENT: "concentration_ng_ul"}
-    for stage in Stage.values:
-        alias = "mark_" + stage
-        joins[alias] = FilteredRelation("events", condition=Q(events__current=True, events__stage=stage))
-        fallback = Value(Status.PENDING.value)
-        if stage in legacy:
-            fallback = Case(
-                When(**{legacy[stage] + "__isnull": False}, then=Value(Status.DONE.value)),
-                default=fallback, output_field=CharField(),
-            )
-        statuses[stage] = Coalesce(alias + "__status", fallback)
     # У старого измерения нет даты. Повтор уже учтённой даты не меняет
     # максимум и предотвращает NULL в скалярной функции MAX на SQLite.
-    return Batch.objects.alias(**joins).alias(**statuses).alias(finished_on=Greatest(
+    return tracking._with_stages(Batch.objects.all()).alias(finished_on=Greatest(
         "mark_germination__worked_on", "mark_fixation__worked_on",
         Coalesce("mark_extraction__worked_on", "extracted_on"),
         Coalesce("mark_measurement__worked_on", "mark_germination__worked_on"),
@@ -63,10 +47,14 @@ def _filters(start, end):
 
 
 def _totals(filters):
-    return _batches().aggregate(**{
+    # Группы не пересекаются. Считаем оставшиеся карточки вычитанием,
+    # без повторной проверки четырёх этапов для каждой из них.
+    totals = _batches().aggregate(**{
         key: Count("pk", filter=condition) if condition else Count("pk")
-        for key, condition in filters.items()
+        for key, condition in filters.items() if key != "started"
     })
+    totals["started"] = totals["all"] - totals["complete"] - totals["untouched"] - totals["failed"]
+    return totals
 
 
 def _summary(totals):
@@ -100,16 +88,8 @@ def samples(request):
 
     totals = _totals(filters)
     total = totals.get(selected, totals["all"])
-    # Число подходящих строк уже есть. Не выполняем ещё один COUNT по журналу.
-    page = Paginator(range(total), PAGE_SIZE).get_page(request.GET.get("page"))
-    rows = []
-    if selected != "counts" and total:
-        events = Event.objects.filter(current=True).select_related("actor").prefetch_related("teammates")
-        qs = _batches().filter(filters[selected]).order_by("-pk").select_related(
-            "sample", "registered_by", "extracted_by", "accession",
-        ).prefetch_related(Prefetch("events", queryset=events, to_attr="current_events"))
-        rows = [tracking._row(batch, request.user, True) for batch in qs[page.start_index() - 1:page.end_index()]]
-    return JsonResponse({
-        **_summary(totals), "rows": rows, "total": total,
-        "page": page.number, "pages": page.paginator.num_pages,
-    })
+    qs = None
+    if selected != "counts":
+        qs = Batch.objects.all() if selected == "all" else _batches().filter(filters[selected])
+    page = tracking._page_rows(qs, total, request.GET.get("page"), PAGE_SIZE, request.user, True)
+    return JsonResponse({**_summary(totals), **page})

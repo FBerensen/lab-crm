@@ -113,6 +113,7 @@ class ApiTests(TestCase):
                 # История требует идентификатор записи, а шаблон выдаётся файлом.
                 expected = {
                     "natcenter_history": 400, "natcenter_stats": 403, "natcenter_stats_person": 403,
+                    "natcenter_dashboard": 403,
                     "natcenter_stats_samples": 403, "natcenter_goals": 403, "natcenter_notifications": 403,
                 }
                 self.assertEqual(response.status_code, expected.get(pattern.name, 200))

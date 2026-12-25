@@ -2,10 +2,11 @@
 from calendar import monthrange
 from datetime import date
 
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.utils import timezone
 
-from . import goals, progress, statistics, work_totals
-from .models import NatCenterStageEvent, NatCenterWorkTotal
+from . import goals, progress, statistics
+from .models import NatCenterBatch, NatCenterStageEvent, NatCenterWorkTotal
 
 
 def _by_stage(values):
@@ -14,7 +15,7 @@ def _by_stage(values):
 
 
 def _plan_lines(year):
-    plan = goals.plan_for_year(year)
+    plan = goals.plan_for_year(year, include_choices=False)
     yield f"Годовой план по выделению ДНК на {year} год"
     if not plan["target"]:
         yield f"План не задан. Учтено образцов — {plan['done']}."
@@ -26,14 +27,35 @@ def _plan_lines(year):
         yield f"• {crop} — {row['done']} из {row['target']}, осталось {max(row['target'] - row['done'], 0)}."
 
 
+def _monthly_counts(first, last, start, end):
+    # Для письма нужны только итоги. EXISTS проверяет участие, не умножая
+    # результат этапа на число коллег в команде.
+    colleagues = NatCenterStageEvent.teammates.through.objects.filter(natcenterstageevent_id=OuterRef("pk"))
+    completed = NatCenterStageEvent.objects.filter(
+        Q(actor_participated=True) | Exists(colleagues),
+        worked_on__range=(first, last), status=NatCenterStageEvent.Status.DONE, current=True,
+    )
+    stages = NatCenterStageEvent.Stage.values
+    totals = completed.aggregate(
+        samples=Count("batch_id", distinct=True), done=Count("pk"),
+        **{stage: Count("pk", filter=Q(stage=stage)) for stage in stages},
+    )
+    totals["registered"] = NatCenterBatch.objects.filter(
+        registered_by__isnull=False, created_at__range=(start, end),
+    ).count()
+    volume = NatCenterWorkTotal.objects.filter(
+        worked_on__range=(first, last), removed_at__isnull=True,
+    ).aggregate(**{stage: Sum("quantity", filter=Q(stage=stage), default=0) for stage in stages})
+    volume["done"] = sum(volume.values())
+    return totals, volume
+
+
 def build(first_day: date) -> str:
     """Сводка за календарный месяц и состояние журнала на дату составления."""
     first = first_day.replace(day=1)
     last = first.replace(day=monthrange(first.year, first.month)[1])
     start, end = statistics._bounds({"start": first.isoformat(), "end": last.isoformat()})
-    _, _, totals = statistics._counts(start, end)
-    reports = NatCenterWorkTotal.objects.filter(worked_on__range=(first, last))
-    volume, _ = work_totals._summary(reports)
+    totals, volume = _monthly_counts(first, last, start, end)
     snapshot = progress.snapshot(start, end)
     counts = snapshot["counts"]
 

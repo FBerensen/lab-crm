@@ -15,6 +15,7 @@ from api.access import staff_api
 from lab.models import lead
 
 from .models import NatCenterBatch, NatCenterStageEvent as Event, NatCenterWorkTotal
+from .work_totals import VolumeSummary
 
 
 def _bound(raw, clock):
@@ -73,10 +74,10 @@ def _credit(counts, stage, shared=False):
         counts["team"] += 1
 
 
-def _add_reports(days, by_person, totals, first, last):
+def _add_reports(days, by_person, totals, first, last, volumes):
     # Личный объём учитываем только при одном исполнителе. Ни один объём
     # не входит в количество этапов и образцов по карточкам.
-    reports = NatCenterWorkTotal.objects.filter(removed_at__isnull=True, participants__isnull=False)
+    reports = NatCenterWorkTotal.objects.filter(removed_at__isnull=True)
     rows = (
         _period(reports, "worked_on", first, last)
         .order_by("pk")
@@ -84,7 +85,9 @@ def _add_reports(days, by_person, totals, first, last):
         .iterator()
     )
     for (_, stage, quantity, day), group in groupby(rows, key=itemgetter(0, 1, 2, 3)):
-        members = {row[4] for row in group}
+        members = frozenset(row[4] for row in group if row[4] is not None)
+        if volumes is not None:
+            volumes.add(members, stage, quantity)
         field = "volume_team" if len(members) > 1 else "volume_solo"
         for person in members:
             by_person[person][field][stage] += quantity
@@ -95,6 +98,15 @@ def _add_reports(days, by_person, totals, first, last):
 
 
 def _counts(start, end):
+    return _activity(start, end, volumes=None)[:3]
+
+
+def dashboard_activity(start, end):
+    """Сводка и объёмы без повторного чтения журнала и списка исполнителей."""
+    return _activity(start, end, volumes=VolumeSummary())
+
+
+def _activity(start, end, volumes):
     stages = {**dict.fromkeys(Event.Stage.values, 0), "done": 0, "samples": 0}
     empty = {**stages, "registered": 0, "team": 0, "failed": 0, "removed": 0, "work_days": 0}
     totals = empty.copy()
@@ -151,7 +163,7 @@ def _counts(start, end):
         for team in teams:
             by_team[team]["samples"] += 1
 
-    _add_reports(days, by_person, totals, first, last)
+    _add_reports(days, by_person, totals, first, last, volumes)
     users = get_user_model().objects.only("username", "first_name", "last_name").in_bulk(by_person)
     rows = []
     for pk, user in users.items():
@@ -167,7 +179,13 @@ def _counts(start, end):
         for members, counts in by_team.items()
     ]
     teams.sort(key=lambda row: (-row["done"], row["members"]))
-    return rows, teams, totals
+    work = None
+    if volumes is not None:
+        work = {
+            "totals": volumes.totals,
+            "teams": volumes.ordered_teams(lambda pk: users[pk].get_username()),
+        }
+    return rows, teams, totals, work
 
 
 @staff_api("GET")

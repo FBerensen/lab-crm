@@ -87,10 +87,11 @@
   </section>
 </template>
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, defineAsyncComponent } from 'vue'
 import { comparePeople, number, share } from './insights'
 import { stages } from './stages'
-import PersonDialog from './PersonDialog.vue'
+
+const PersonDialog = defineAsyncComponent(() => import('./PersonDialog.vue'))
 
 const props = defineProps({ rows: Array, totals: Object, period: Object })
 const selected = ref(null)

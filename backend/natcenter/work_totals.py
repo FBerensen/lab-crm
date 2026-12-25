@@ -158,10 +158,30 @@ def _remove(user, body):
     return JsonResponse({"removed": True, "id": pk})
 
 
+class VolumeSummary:
+    """Объём учитывается один раз для каждого состава, независимо от числа исполнителей."""
+
+    def __init__(self):
+        empty = dict.fromkeys([*Stage.values, "done"], 0)
+        self.totals = empty.copy()
+        self.teams = defaultdict(empty.copy)
+
+    def add(self, members, stage, quantity):
+        for counts in (self.totals, self.teams[members]):
+            counts[stage] += quantity
+            counts["done"] += quantity
+
+    def ordered_teams(self, username=str):
+        ordered = [
+            {"members": sorted(map(username, members)), **values}
+            for members, values in self.teams.items()
+        ]
+        ordered.sort(key=lambda row: (-row["done"], row["members"]))
+        return ordered
+
+
 def _summary(records):
-    empty = dict.fromkeys([*Stage.values, "done"], 0)
-    totals = empty.copy()
-    teams = defaultdict(empty.copy)
+    summary = VolumeSummary()
     # Одна строка JOIN на исполнителя. Начисляем количество один раз за запись,
     # в том числе если её внёс сотрудник, который сам не участвовал в работе.
     active = (
@@ -170,16 +190,10 @@ def _summary(records):
         .values_list("pk", "stage", "quantity", "participants__username")
         .iterator()
     )
-    for _, rows in groupby(active, key=itemgetter(0)):
-        group = list(rows)
-        _, stage, quantity, _ = group[0]
-        members = tuple(sorted(name for *_, name in group if name is not None))
-        for counts in (totals, teams[members]):
-            counts[stage] += quantity
-            counts["done"] += quantity
-    ordered = [{"members": members, **values} for members, values in teams.items()]
-    ordered.sort(key=lambda row: (-row["done"], row["members"]))
-    return totals, ordered
+    for (_, stage, quantity), rows in groupby(active, key=itemgetter(0, 1, 2)):
+        members = frozenset(row[3] for row in rows if row[3] is not None)
+        summary.add(members, stage, quantity)
+    return summary.totals, summary.ordered_teams()
 
 
 def _list(request):

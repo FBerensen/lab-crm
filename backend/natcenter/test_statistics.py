@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from . import statistics
 from .models import (
     NatCenterAccession, NatCenterBatch as Batch, NatCenterStageEvent as Event, NatCenterWorkTotal,
 )
@@ -116,6 +117,40 @@ class StatisticsTests(TestCase):
         self.assertEqual(result["rows"][1]["name"], "")
         self.assertEqual(result["rows"][0]["measurement"], 1)
         self.assertEqual(result["rows"][1]["measurement"], 0)
+
+    def test_dashboard_reads_all_volumes_once_alongside_card_activity(self):
+        day = date(2026, 1, 21)
+        self.mark(self.batch("01"), self.lead, "fixation", partners=[self.alpha, self.beta],
+                  participated=False, day=day)
+        for _ in range(30):
+            self.report(day, self.beta, self.alpha, quantity=2)
+        self.report(day, self.alpha, quantity=4, stage="measurement")
+        self.report(day - timedelta(days=1), self.gamma)
+        removed = self.report(day, self.gamma)
+        removed.removed_at = timezone.now()
+        removed.save(update_fields=["removed_at"])
+
+        params = {"start": day.isoformat(), "end": day.isoformat()}
+        with self.assertNumQueries(5):
+            rows, teams, totals, work = statistics.dashboard_activity(*statistics._bounds(params))
+
+        stats = self.stats(**params)
+        self.assertEqual((rows, teams, totals), (stats["rows"], stats["teams"], stats["totals"]))
+        journal = self.client.get(reverse("natcenter_totals"), params).json()
+        self.assertEqual(work, {"totals": journal["totals"], "teams": journal["teams"]})
+        self.assertEqual(work["totals"]["done"], 64)
+        self.assertEqual((totals["done"], totals["samples"], totals["work_days"]), (1, 1, 2))
+        self.assertEqual([row["username"] for row in rows], ["alpha", "beta"])
+        self.assertEqual([row["volume_team"]["fixation"] for row in rows], [60, 60])
+        self.assertEqual([row["volume_solo"]["measurement"] for row in rows], [4, 0])
+
+    def test_dashboard_does_not_assign_volumes_without_participants_to_recorder(self):
+        self.report(date(2026, 1, 21), quantity=8)
+        with self.assertNumQueries(4):
+            rows, teams, totals, work = statistics.dashboard_activity(None, None)
+        self.assertEqual((rows, teams, totals["work_days"]), ([], [], 0))
+        self.assertEqual(work["totals"]["fixation"], 8)
+        self.assertEqual(work["teams"][0]["members"], [])
 
     def test_all_attempts_and_removals_but_only_current_completion(self):
         batch = self.batch("01")

@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Case, CharField, Count, F, OuterRef, Prefetch, Q, Subquery, Value, When
+from django.db.models import Case, CharField, Count, F, FilteredRelation, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce, Concat
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
@@ -31,20 +31,24 @@ def template(request):
     return response
 
 
-def _stage_annotations():
+def _with_stages(qs):
+    # Уникальность активной отметки на этап позволяет соединить таблицы
+    # один раз на этап, не размножая карточки в счётчиках и на страницах.
+    joins = {}
     # До введения журнала были известны только дата выделения и числовой результат.
     legacy = {Stage.EXTRACTION: "extracted_on", Stage.MEASUREMENT: "concentration_ng_ul"}
     annotations = {}
     for stage in Stage.values:
+        alias = "mark_" + stage
+        joins[alias] = FilteredRelation("events", condition=Q(events__current=True, events__stage=stage))
         fallback = Value(Status.PENDING.value)
         if stage in legacy:
             fallback = Case(
                 When(**{legacy[stage] + "__isnull": False}, then=Value(Status.DONE.value)),
                 default=fallback, output_field=CharField(),
             )
-        current = Event.objects.filter(batch=OuterRef("pk"), stage=stage, current=True)
-        annotations[stage] = Coalesce(Subquery(current.values("status")[:1]), fallback)
-    return annotations
+        annotations[stage] = Coalesce(alias + "__status", fallback)
+    return qs.alias(**joins).alias(**annotations)
 
 
 def _events_for(batch):
@@ -118,6 +122,27 @@ def _row(batch, user, supervisor):
     }
 
 
+def _page_rows(qs, total, page_number, size, user, supervisor):
+    # Размер выборки уже известен из сводки. Не повторяем поиск ради COUNT.
+    page = Paginator(range(total), size).get_page(page_number)
+    rows = []
+    if total and qs is not None:
+        teammates = get_user_model().objects.only("username")
+        events = Event.objects.filter(current=True).select_related("actor").only(
+            "batch_id", "stage", "status", "actor__username", "actor_participated",
+            "worked_on", "recorded_at", "comment", "concentration", "current",
+        ).prefetch_related(Prefetch("teammates", queryset=teammates)).order_by()
+        batches = qs.order_by("-pk").select_related(
+            "sample", "registered_by", "extracted_by", "accession",
+        ).only(
+            "intake_code", "intake_key", "crop", "notes", "created_at", "revision",
+            "extracted_on", "concentration_ng_ul", "sample__series", "sample__number",
+            "registered_by__username", "extracted_by__username", "accession__catalog_number", "accession__variety",
+        ).prefetch_related(Prefetch("events", queryset=events, to_attr="current_events"))
+        rows = [_row(batch, user, supervisor) for batch in batches[page.start_index() - 1:page.end_index()]]
+    return {"rows": rows, "total": total, "page": page.number, "pages": page.paginator.num_pages}
+
+
 @staff_api("GET", "POST", natcenter=True)
 def samples(request, body=None):
     if request.method == "POST":
@@ -137,7 +162,6 @@ def samples(request, body=None):
                        | Q(crop__iregex=pattern) | Q(accession__variety__iregex=pattern)
                        | Q(accession__catalog_number=term))
 
-    qs = qs.annotate(**_stage_annotations())
     complete = Q(**{stage: Status.DONE for stage in Stage.values})
     failed = Q()
     for stage in Stage.values:
@@ -148,21 +172,22 @@ def samples(request, body=None):
     selected = request.GET.get("filter", "all")
     if selected not in filters:
         return JsonResponse({"error": "Неизвестный фильтр."}, status=400)
-    counts = qs.aggregate(**{
+    staged = _with_stages(qs)
+    counts = staged.aggregate(**{
         key + "_count": Count("pk", filter=condition) if condition else Count("pk")
-        for key, condition in filters.items()
+        for key, condition in filters.items() if key != "unfinished"
     })
-    qs = qs.filter(filters[selected]).select_related("sample", "registered_by", "extracted_by", "accession").prefetch_related(
-        Prefetch("events", queryset=Event.objects.filter(current=True).select_related("actor").prefetch_related("teammates"),
-                 to_attr="current_events")
-    ).order_by("-pk")
-    page = Paginator(qs, 25).get_page(request.GET.get("page"))
+    counts["unfinished_count"] = counts["all_count"] - counts["complete_count"]
+    # Для этих двух фильтров на самой странице соединения с этапами не нужны.
+    if selected not in ("all", "unverified"):
+        qs = staged
     supervisor = lead(request.user)
+    page = _page_rows(qs.filter(filters[selected]), counts[selected + "_count"], request.GET.get("page"),
+                      25, request.user, supervisor)
     return JsonResponse({
-        "rows": [_row(item, request.user, supervisor) for item in page],
+        **page,
         "supervisor": supervisor, "catalog_ready": NatCenterAccession.objects.exists(),
         "counts": {key: counts[key + "_count"] for key in filters},
-        "page": page.number, "pages": page.paginator.num_pages, "total": page.paginator.count,
     })
 
 

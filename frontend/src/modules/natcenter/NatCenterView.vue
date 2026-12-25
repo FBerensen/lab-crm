@@ -9,11 +9,11 @@
       </div>
     </header>
     <nav aria-label="Журналы Наццентра">
-      <button :aria-pressed="tab === 'samples'" @click="tab = 'samples'">Образцы</button>
-      <button :aria-pressed="tab === 'totals'" @click="tab = 'totals'">Объём работ</button>
-      <button @click="personal = true">Мои отметки</button>
-      <button v-if="data.supervisor" :aria-pressed="tab === 'stats'" @click="tab = 'stats'">Статистика</button>
-      <button v-if="!session.natcenter_only" :aria-pressed="tab === 'quality'" @click="tab = 'quality'">Качество и хранение</button>
+      <button :aria-pressed="tab === 'samples'" @click="tab = 'samples'"><UiIcon name="samples" />Образцы</button>
+      <button :aria-pressed="tab === 'totals'" @click="tab = 'totals'"><UiIcon name="worklog" />Объём работ</button>
+      <button @click="personal = true"><UiIcon name="people" />Мои отметки</button>
+      <button v-if="data.supervisor" :aria-pressed="tab === 'stats'" @click="tab = 'stats'"><UiIcon name="chart" />Статистика</button>
+      <button v-if="!session.natcenter_only" :aria-pressed="tab === 'quality'" @click="tab = 'quality'"><UiIcon name="warehouse" />Качество и хранение</button>
     </nav>
     <PersonalDialog v-if="personal" @close="personal = false" />
     <QualityJournal v-if="tab === 'quality'" />
@@ -110,17 +110,19 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import UiIcon from '../../components/UiIcon.vue'
 import { session, fetchApi } from '../../services/api'
 import { stages, formatTime, statusLabels, valueText, completed, participants } from './stages'
-import AddSamplesDialog from './AddSamplesDialog.vue'
-import StageDialog from './StageDialog.vue'
-import HistoryDialog from './HistoryDialog.vue'
-import PersonalDialog from './PersonalDialog.vue'
-import StatisticsView from './StatisticsView.vue'
-import WorkTotals from './WorkTotals.vue'
-import QualityJournal from './QualityJournal.vue'
+
+const AddSamplesDialog = defineAsyncComponent(() => import('./AddSamplesDialog.vue'))
+const StageDialog = defineAsyncComponent(() => import('./StageDialog.vue'))
+const HistoryDialog = defineAsyncComponent(() => import('./HistoryDialog.vue'))
+const PersonalDialog = defineAsyncComponent(() => import('./PersonalDialog.vue'))
+const StatisticsView = defineAsyncComponent(() => import('./StatisticsView.vue'))
+const WorkTotals = defineAsyncComponent(() => import('./WorkTotals.vue'))
+const QualityJournal = defineAsyncComponent(() => import('./QualityJournal.vue'))
 
 const filters = [
   { id: 'all', label: 'Все образцы' },
@@ -128,7 +130,8 @@ const filters = [
   { id: 'failed', label: 'Не удалось' },
   { id: 'complete', label: 'Завершены' }
 ]
-const data = ref({ rows: [], counts: {}, page: 1, pages: 1, total: 0 })
+const data = shallowRef({ rows: [], counts: {}, page: 1, pages: 1, total: 0,
+  supervisor: session.value?.natcenter_supervisor })
 const filter = ref('all')
 const query = ref('')
 const applied = ref('')
@@ -197,7 +200,9 @@ function refresh(message) {
   load(data.value.page, message)
 }
 
-onMounted(search)
+watch(tab, current => {
+  if (current === 'samples' && !loading.value && data.value.catalog_ready === undefined) load(1)
+}, { immediate: true })
 </script>
 
 <style scoped>
@@ -212,15 +217,26 @@ button:not(.primary), select, input {
 button { cursor: pointer; }
 button:disabled { opacity: .6; cursor: default; }
 button:not(.primary):enabled:hover { background: #edf6f6; border-color: #31867c; }
-nav { border-bottom: 1px solid #d5e0e5; }
-nav button:not(.primary) { border: 0; border-radius: 0; border-bottom: 3px solid transparent; background: none; }
-nav button[aria-pressed=true]:not(.primary) { border-color: #08695e; color: #08695e; font-weight: 600; }
+nav { gap: 5px; background: #e6ecf3; padding: 5px; border-radius: 12px; width: fit-content; box-sizing: border-box; }
+nav button:not(.primary) {
+  display: inline-flex; gap: 7px; align-items: center; padding: 9px 13px;
+  border: 0; background: transparent; color: #435568; font-weight: 550;
+}
+nav button[aria-pressed=true]:not(.primary) {
+  background: white; box-shadow: 0 1px 5px #1636531c; color: #08695e;
+}
+nav button:not(.primary):enabled:hover { background: #ffffffab; color: #08695e; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  .center > section, .metrics { animation: appear .18s ease-out; }
+  .metrics button:enabled:hover { transform: translateY(-2px); }
+  nav button[aria-pressed=true] .ui-icon { animation: enter-panel .18s ease-out; }
+}
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .metrics button:not(.primary) {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; text-align: left;
   border: 1px solid #dce5eb; border-radius: 12px; gap: 4px; padding: 14px 18px; color: #435568;
 }
-.metrics button[aria-pressed=true]:not(.primary) { border-color: #08695e; box-shadow: inset 0 0 0 1px #08695e; color: #08695e; }
+.metrics button[aria-pressed=true]:not(.primary) { border-color: #08695e; background: #ebfaf6; box-shadow: inset 0 0 0 1px #08695e; color: #08695e; }
 .metrics strong { font-size: 24px; }
 .metrics .failed { color: #a34120; }
 .metrics .complete, .notice { color: #08695e; }
@@ -269,7 +285,8 @@ button.mark:enabled:hover { box-shadow: 0 0 0 1px #31867c; }
   header .actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
   header button.primary { padding: 10px; }
   header .actions button:nth-last-child(3) { grid-column: 1 / -1; }
-  nav { gap: 0; }
+  nav { gap: 2px; }
+  nav .ui-icon { display: none; }
   nav button:not(.primary) { padding: 9px 7px; font-size: 13px; }
   button.mark { padding: 7px; }
   .mobile-title, .mark small { font-size: 12px; }

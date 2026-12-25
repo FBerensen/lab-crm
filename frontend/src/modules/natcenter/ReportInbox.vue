@@ -43,7 +43,7 @@
 </template>
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { fetchApi, postApi } from '../../services/api'
+import { fetchApi, postApi, session } from '../../services/api'
 import { formatTime } from './stages'
 import StatsDialog from './StatsDialog.vue'
 import StatsPager from './StatsPager.vue'
@@ -55,21 +55,25 @@ const data = ref(null)
 const error = ref('')
 const busy = ref(false)
 const saving = ref(false)
-const unread = ref(0)
+const unread = ref(session.value?.reports_unread ?? 0)
 const selected = ref(null)
 let timer
 let revision = 0
+const interval = 5 * 60 * 1000
+let checked = Date.now()
 
 function monthName(month) {
   const name = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(month))
   return name[0].toUpperCase() + name.slice(1)
 }
 function update(count) {
+  checked = Date.now()
   unread.value = count
   emit('unread', count)
 }
 async function refresh() {
-  if (document.hidden || visible.value || saving.value) return
+  if (document.hidden || visible.value || saving.value || Date.now() - checked < interval) return
+  checked = Date.now()
   const token = ++revision
   try {
     const result = await fetchApi(url + '?count=1', { silent: true })
@@ -115,8 +119,8 @@ async function toggle(item) {
   }
 }
 onMounted(() => {
-  refresh()
-  timer = setInterval(refresh, 300000)
+  emit('unread', unread.value)
+  timer = setInterval(refresh, interval)
   document.addEventListener('visibilitychange', refresh)
 })
 onBeforeUnmount(() => {

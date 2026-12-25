@@ -1,0 +1,111 @@
+body {
+  margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #12263c; background: #f3f6fa; accent-color: #087c71;
+}
+:focus-visible { outline: 3px solid #269e9c; outline-offset: 3px; }
+.workspace { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
+.sidebar {
+  background: linear-gradient(165deg, #132e44, #0d2136 56%, #0c2536); color: #fff;
+  padding: 22px 14px 14px; align-self: start; position: sticky; top: 0;
+  box-sizing: border-box; height: 100dvh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #365367 #112b40;
+}
+.brand { display: flex; align-items: center; gap: 11px; font-size: 23px; font-weight: 750; letter-spacing: -.8px; }
+.brand-icon {
+  display: grid; place-items: center; width: 38px; height: 38px; color: #0b3545;
+  border-radius: 12px; background: linear-gradient(135deg, #87f4db, #43d5bf);
+}
+.sidebar .brand { padding: 0 8px; }
+.sections { display: flex; flex-direction: column; min-height: calc(100dvh - 74px); }
+.lab-name {
+  display: grid; gap: 5px; margin: 20px 10px 0; font-size: 13px; font-weight: 500; line-height: 1.5;
+  color: #e4eff7; overflow-wrap: anywhere;
+}
+.lab-name span { color: #8eddd3; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.45px; }
+.sidebar nav { display: grid; gap: 2px; margin: 28px 0 18px; }
+.sidebar a, .sidebar button {
+  color: #d3e2ed; font-size: 13px; font-weight: 500; text-decoration: none; line-height: 1.4;
+}
+.sidebar nav a, .account a, .account button { display: flex; align-items: center; gap: 10px; }
+.sidebar nav a, .account a { padding: 11px 9px; border-radius: 9px; }
+.sidebar .ui-icon { color: #94aec2; }
+.sidebar a:hover, .account button:hover { background: #213e50; color: #fff; }
+.sidebar nav .router-link-active {
+  background: linear-gradient(100deg, #195252, #174252); color: #c4fff2;
+  box-shadow: inset 3px 0 #62e2c9; font-weight: 650;
+}
+.sidebar a:hover .ui-icon, .sidebar .router-link-active .ui-icon { color: #69e2cc; }
+.sidebar button { cursor: pointer; border: 0; background: none; padding: 6px; border-radius: 6px; }
+.menu-button { display: none; margin-left: auto; }
+.account { margin-top: auto; border-top: 1px solid #294358; padding-top: 8px; }
+.account form { display: flex; align-items: center; gap: 8px; padding: 8px 4px 0 8px; }
+.account form span {
+  display: grid; flex: none; place-items: center; font-size: 13px; font-weight: 700; background: #2a4960;
+  color: #afeee6; width: 30px; height: 30px; border-radius: 50%;
+}
+.account button { gap: 5px; margin-left: auto; }
+.account strong { overflow-wrap: anywhere; font-size: 13px; }
+.content { min-width: 0; padding: clamp(16px, 2vw, 36px); overflow-x: auto; }
+.content h1 { font-size: clamp(24px, 2vw, 30px); margin: 0 0 24px; letter-spacing: -.8px; }
+.content h2 { letter-spacing: -.5px; }
+.welcome {
+  display: grid; place-items: center; min-height: 100vh; padding: 16px; box-sizing: border-box;
+  background: radial-gradient(ellipse at 85% 0, #205d68, transparent 56%), linear-gradient(140deg, #0d2236, #14344b);
+}
+.welcome-panel {
+  background: #fff; max-width: 350px; padding: clamp(24px, 5vw, 42px); border-radius: 22px;
+  box-shadow: 0 18px 62px #04142240; border: 1px solid #dce7eb;
+}
+.welcome h1 { margin: 32px 0 10px; font-size: 26px; letter-spacing: -.6px; }
+.welcome p { margin: 0 0 24px; line-height: 1.55; color: #475569; }
+.welcome .primary { display: flex; justify-content: space-between; }
+.welcome .register { display: block; color: #08695e; font-size: 14px; font-weight: 600; margin-top: 20px; text-underline-offset: 3px; }
+.primary {
+  display: inline-flex; gap: 16px; justify-content: center; border: none; align-items: center;
+  background: #087469; color: white; text-decoration: none; border-radius: 9px; padding: 12px 18px;
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.primary:hover { background: #06594f; }
+.primary:disabled { opacity: .6; cursor: default; }
+.error, .welcome .error { color: #9f1239; }
+.card {
+  background: #fff; border: 1px solid #dfe7ef; border-radius: 16px; padding: 20px; margin-bottom: 20px;
+  box-shadow: 0 3px 10px #1a385207; overflow-x: auto;
+}
+.card h3 { margin-top: 0; font-size: 17px; letter-spacing: -.25px; }
+table { width: 100%; border-collapse: collapse; background: #fff; }
+th, td { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: left; font-size: 14px; }
+th { background: #f5f8fb; color: #475569; font-weight: 600; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+@media (min-width: 801px) and (max-height: 870px) {
+  .sidebar { padding-block: 14px; }
+  .sections { min-height: calc(100dvh - 66px); }
+  .lab-name { margin-top: 12px; }
+  .sidebar nav { margin-bottom: 10px; }
+  .sidebar nav a, .account a { padding-block: 7px; }
+}
+@media (max-width: 800px) {
+  .workspace { display: block; }
+  .sidebar { position: static; height: auto; padding: 12px; }
+  .menu-button { display: inline-block; }
+  .sections { display: none; min-height: auto; }
+  .sections.open { display: flex; }
+  .card { padding: 14px; }
+}
+@media print {
+  .sidebar { display: none; }
+  .workspace { display: block; }
+  .content, .card { overflow: visible; padding: 0; box-shadow: none; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  button, .sidebar a, .primary, input, select {
+    transition: background-color .15s, border-color .15s, color .15s, transform .15s;
+  }
+  .primary:active, .sidebar button:active { transform: translateY(1px); }
+  .sidebar .ui-icon { transition: transform .18s; }
+  .sidebar nav a:hover .ui-icon { transform: translateX(2px); }
+  .welcome-panel, .sections.open, dialog[open] { animation: enter-panel .2s ease-out; }
+  .content > section, dialog[open]::backdrop { animation: appear .18s ease-out; }
+  @keyframes appear { from { opacity: .25; } }
+  @keyframes enter-panel { from { opacity: .2; transform: translateY(7px); } }
+  @keyframes expand-track { from { transform: scaleX(0); } }
+}

@@ -2,6 +2,7 @@ import { shallowRef } from 'vue'
 
 export const session = shallowRef(null)
 export const loadError = shallowRef('')
+const pendingReads = new Map()
 
 async function request(endpoint, options = {}) {
   let response
@@ -33,7 +34,17 @@ async function request(endpoint, options = {}) {
 
 export async function fetchApi(endpoint, { silent = false } = {}) {
   try {
-    return await request(endpoint)
+    // Быстрые переходы между вкладками могут запрашивать одну сводку дважды.
+    // Делим только незавершённое чтение в рамках одной сессии.
+    const pending = pendingReads.get(endpoint)
+    if (pending && pending.owner === session.value) return structuredClone(await pending.result)
+    const entry = { owner: session.value, result: request(endpoint) }
+    pendingReads.set(endpoint, entry)
+    try {
+      return await entry.result
+    } finally {
+      if (pendingReads.get(endpoint) === entry) pendingReads.delete(endpoint)
+    }
   } catch (error) {
     if (!silent) loadError.value = error.message
     throw error
@@ -41,6 +52,7 @@ export async function fetchApi(endpoint, { silent = false } = {}) {
 }
 
 export async function loadSession() {
+  pendingReads.clear()
   loadError.value = ''
   try {
     session.value = await request('/api/session/')
@@ -56,9 +68,15 @@ export async function postApi(endpoint, body) {
   const multipart = body instanceof FormData
   const headers = { 'X-CSRFToken': token }
   if (!multipart) headers['Content-Type'] = 'application/json'
-  return request(endpoint, {
-    method: 'POST',
-    headers,
-    body: multipart ? body : JSON.stringify(body)
-  })
+  pendingReads.clear()
+  try {
+    return await request(endpoint, {
+      method: 'POST',
+      headers,
+      body: multipart ? body : JSON.stringify(body)
+    })
+  } finally {
+    // За время сохранения могли начаться чтения ещё не обновлённых данных.
+    pendingReads.clear()
+  }
 }
