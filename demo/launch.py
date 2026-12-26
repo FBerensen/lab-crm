@@ -114,7 +114,7 @@ def demo_passports(manager, today):
     from decimal import Decimal
     from django.utils import timezone
     from lab.models import (
-        Lot, MaterialPassport, NatCenterBatch, Project, Sample, SampleCustody, SampleRecord, StoragePlace,
+        Lot, MaterialPassport, Movement, NatCenterBatch, Project, Sample, SampleCustody, SampleRecord, StoragePlace,
         Task, TaskMaterialPlan, WorkLog,
     )
 
@@ -154,6 +154,21 @@ def demo_passports(manager, today):
     box_lot = Lot.objects.create(code="DEMO-BOX", name="Архивная коробка", unit="шт", quantity=Decimal("8"))
     TaskMaterialPlan.objects.create(task=task, lot=box_lot, planned_qty=Decimal("1"), distribution="once",
                                     created_by=manager, updated_by=manager)
+    printing = Task.objects.create(project=project, title="Печать маркировки", owner=manager, reviewer=manager, due=today)
+    printing.samples.add(*samples[2:7])
+    log = WorkLog.objects.create(task=printing, actor=manager, operation="Печать этикеток", detail="Учебный расход")
+    log.samples.add(*samples[2:4])
+    for code, name, unit, stock, plan in (
+        ("DEMO-INK", "Чернила для маркировки", "мл", "20", "3.125"),
+        ("DEMO-STAMP", "Краска для штампа", "мкл", "800", "311.25"),
+        ("DEMO-TONER", "Тонер", "г", "50", "8.125"),
+    ):
+        lot = Lot.objects.create(code=code, name=name, unit=unit, quantity=Decimal(stock))
+        TaskMaterialPlan.objects.create(task=printing, lot=lot, planned_qty=Decimal(plan),
+                                        created_by=manager, updated_by=manager)
+        if code == "DEMO-TONER":
+            Movement.objects.create(task=printing, lot=lot, actor=manager, kind="reserve",
+                                    qty=Decimal("1.2"), note="Резерв на печать этикеток")
 
 
 def application(user, entry):
@@ -225,6 +240,12 @@ def check(base, entry):
     assert work["samples"] == 2 and work["status"] == "draft"
     sheet = json.loads(get(f"api/worklog/{work['id']}/consumables/"))
     assert [row["suggested"] for row in sheet["rows"]] == ["4", "1"]
+    logs = json.loads(get("api/worklog/"))["worklogs"]
+    job = next(item for item in logs if item["operation"] == "Печать этикеток")
+    measured = json.loads(get(f"api/worklog/{job['id']}/consumables/"))
+    assert {row["unit"]: row["suggested"] for row in measured["rows"]} == {
+        "мл": "1.2500", "мкл": "124.5000", "г": "3.2500",
+    }
     assert get("static/admin/css/base.css")
     assert get("assets/" + next((DIST / "assets").glob("index-*.js")).name)
     print("OK: demo login, static files, 120 samples, 53 completed, plan, report and sample passport.")

@@ -19,7 +19,7 @@
           <div class="amount">
             <strong>{{ quantity(plan.quantity) }} {{ plan.unit }}</strong>
             <small>{{ scope(plan.samples) }}</small>
-            <small v-if="['шт', 'упак'].includes(plan.unit)">{{ plan.distribution }}</small>
+            <small>{{ plan.distribution }}</small>
           </div>
         </li>
       </ul>

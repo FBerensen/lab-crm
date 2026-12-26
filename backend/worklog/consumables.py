@@ -2,7 +2,7 @@
 import json
 import re
 from collections import defaultdict
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.signing import Signer
@@ -13,22 +13,21 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
 from api.access import staff_api
-from lab.lab6b2_services import lock_journal
-from lab.models import Lot, Movement, TaskMaterialPlan, WorkExpenseLine, WorkLog
+from lab.lab6b2_services import ensure_journal_open, lock_journal
+from lab.models import Lot, Movement, TaskMaterialPlan, WorkExpenseLine, WorkExpenseRequest, WorkLog
 from lab.sample_projects8a import graph_lock
 from lab.worklog6 import lock_pending, post_expense, record
 from lab.worklog6_permissions import can_edit_pending, can_post
 
 COUNT_UNITS = ("шт", "упак")
 ZERO = Decimal("0")
-MAX_AMOUNT = Decimal("999999999999")
+STEP = Decimal("0.0001")
+MAX_AMOUNT = Decimal("999999999999.9999")
 
 
 def with_expenses(journals):
     """Включаем работы с планом ещё до появления первой заявки."""
-    plans = TaskMaterialPlan.objects.filter(
-        task_id=OuterRef("task_id"), active=True, unit_snapshot__in=COUNT_UNITS,
-    )
+    plans = TaskMaterialPlan.objects.filter(task_id=OuterRef("task_id"), active=True)
     lines = WorkExpenseLine.objects.filter(worklog_id=OuterRef("pk"))
     return journals.filter(
         Exists(lines) | Q(expense_request__estimate__isnull=False) |
@@ -43,12 +42,12 @@ def _totals(work, lot_ids):
         task_id=work.task_id, lot_id__in=lot_ids, kind__in=("reserve", "release", "use_free", "use_reserved"),
     ).values("lot_id", "kind").annotate(amount=Sum("qty"))
     for m in moves:
-        totals[m["lot_id"]][m["kind"]] = m["amount"]
+        totals[m["lot_id"]][m["kind"]] = m["amount"].quantize(STEP)
     other = WorkExpenseLine.objects.filter(
         worklog__task_id=work.task_id, worklog__expense_request__status="pending", lot_id__in=lot_ids,
     ).exclude(worklog=work).values("lot_id", "mode").annotate(amount=Sum("qty"))
     for line in other:
-        totals[line["lot_id"]]["pending_" + line["mode"]] = line["amount"]
+        totals[line["lot_id"]]["pending_" + line["mode"]] = line["amount"].quantize(STEP)
     return totals
 
 
@@ -59,8 +58,10 @@ def _suggest(plan, processed, size, remaining):
         share = plan.planned_qty * processed / size
     else:
         return None
-    # Последнее неполное место также требует целой штуки. Не предлагать уже учтённое.
-    return min(share.to_integral_value(rounding=ROUND_CEILING), remaining.to_integral_value(rounding=ROUND_FLOOR))
+    if plan.unit_snapshot in COUNT_UNITS:
+        return min(share.to_integral_value(rounding=ROUND_CEILING), remaining.to_integral_value(rounding=ROUND_FLOOR))
+    # Округляем только предложение. Фактический расход не округляется.
+    return min(share.quantize(STEP, rounding=ROUND_HALF_UP), remaining)
 
 
 def _sheet(work, user, approver, *, lock=False):
@@ -76,7 +77,7 @@ def _sheet(work, user, approver, *, lock=False):
                   (work.laboratory_run_id and work.laboratory_run.status != "running"))
     plans = {}
     if work.task_id and not posted and not work.correction_of_id:
-        plans = {p.lot_id: p for p in work.task.material_plans.filter(active=True, unit_snapshot__in=COUNT_UNITS)}
+        plans = {p.lot_id: p for p in work.task.material_plans.filter(active=True)}
     lines = list(work.expense_lines.order_by("pk").values("pk", "lot_id", "mode", "qty"))
     actual = {(line["lot_id"], line["mode"]): line["qty"] for line in lines}
     previous = {r["id"]: r for r in saved["rows"]} if saved else {}
@@ -112,10 +113,11 @@ def _sheet(work, user, approver, *, lock=False):
         "id": work.pk, "task": work.task.title if work.task_id else "", "operation": work.operation,
         "actor": work.actor.username, "day": work.actual_day, "samples": len(members), "size": len(scope),
         "rows": rows, "posted": posted, "has_lines": bool(lines), "changed": changed, "closed": closed,
+        "can_post": approver, "assay_id": request.assay_id if request else None,
         "saved_by": saved["author"] if saved else "", "saved_at": saved["at"] if saved else None,
         "posted_by": request.posted_by.username if posted else "",
         "posted_at": timezone.localtime(request.posted_at) if posted else None,
-        "editable": not posted and not closed and any(r["counted"] for r in rows) and can_edit_pending(user, work),
+        "editable": not posted and not closed and bool(rows) and can_edit_pending(user, work),
         "approvable": approver and bool(lines) and not (changed or posted or closed),
     }
     if not posted:
@@ -124,25 +126,27 @@ def _sheet(work, user, approver, *, lock=False):
     return result, members, lines
 
 
-def _amount(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,12}", value):
-        raise ValidationError("Для штук и упаковок укажите целое число от 0 до 999999999999.")
-    return Decimal(value)
+def _amount(value, row):
+    pattern = r"[0-9]{1,12}" if row["counted"] else r"[0-9]{1,12}(?:[.,][0-9]{1,4})?"
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        requirement = "целое число" if row["counted"] else "число с точностью до 4 знаков после запятой"
+        raise ValidationError(f'{row["name"]} ({row["unit"]}) — укажите неотрицательное {requirement}.')
+    return Decimal(value.replace(",", "."))
 
 
 def _save(work, user, data, members, before, items):
-    counted = {r["id"]: r for r in data["rows"] if r["counted"]}
-    if not isinstance(items, list) or len(items) != len(counted):
+    rows = {r["id"]: r for r in data["rows"]}
+    if not isinstance(items, list) or len(items) != len(rows):
         raise ValidationError("Проверьте состав расходников.")
     quantities = {}
     snapshot = []
     for item in items:
         if not isinstance(item, dict) or set(item) != {"id", "free", "reserved"} or type(item["id"]) is not int:
             raise ValidationError("Проверьте строки фактического расхода.")
-        row = counted.pop(item["id"], None)
+        row = rows.pop(item["id"], None)
         if not row:
             raise ValidationError("Позиция не входит в расчёт или указана дважды.")
-        free, reserved = _amount(item["free"]), _amount(item["reserved"])
+        free, reserved = _amount(item["free"], row), _amount(item["reserved"], row)
         if free + reserved > MAX_AMOUNT:
             raise ValidationError("Слишком большое количество.")
         if reserved > row["reserve"]:
@@ -157,7 +161,7 @@ def _save(work, user, data, members, before, items):
             **{k: str(row[k]) if row[k] is not None else None for k in ("plan", "remaining", "suggested")},
         })
 
-    # Весь набор уже сверён под блокировками. Меняем только счётные позиции.
+    # Состав и единицы сверены под блокировками. Все значения в единицах склада.
     _, request = lock_pending(work.pk)
     touched = {r["id"] for r in snapshot}
     remove, update = [], []
@@ -186,24 +190,28 @@ def _save(work, user, data, members, before, items):
     })
 
 
-def _detail(work_id, user, body):
+def _read_work(work_id, user, *, lock):
     if not 0 < work_id < 2**63:
         raise WorkLog.DoesNotExist
     approver = can_post(user)
-    if body is not None:
+    if lock:
         graph_lock()
         lock_journal(work_id, for_expense=False)
     work = WorkLog.objects.select_related("actor", "task", "laboratory_run", "expense_request__posted_by").get(pk=work_id)
     if not approver and work.actor_id != user.pk:
         raise PermissionDenied
-    data, members, before = _sheet(work, user, approver, lock=body is not None)
+    return work, _sheet(work, user, approver, lock=lock)
+
+
+def _detail(work_id, user, body):
+    work, (data, members, before) = _read_work(work_id, user, lock=body is not None)
     if body is None:
         return JsonResponse(data)
     action = body.get("action")
     if action not in ("save", "post") or set(body) != ({"action", "revision", "items"} if action == "save"
                                                        else {"action", "revision"}):
         raise ValidationError("Укажите действие и проверьте состав заявки.")
-    if action == "post" and not approver:
+    if action == "post" and not data["can_post"]:
         raise PermissionDenied
     if data["posted"]:
         if action == "post":
@@ -219,6 +227,64 @@ def _detail(work_id, user, body):
         raise PermissionDenied
     _save(work, user, data, members, before, body["items"])
     return JsonResponse({"saved": True})
+
+
+class ExpenseConflict(Exception):
+    """Запись уже занята или её условия изменились с момента просмотра."""
+
+
+def available_expenses(user):
+    jobs = with_expenses(WorkLog.objects.filter(actor=user, expense_request__assay__isnull=True))
+    jobs = jobs.exclude(expense_request__status="posted").exclude(task__status="Завершено").exclude(
+        laboratory_run__status__in=("closed", "draft"),
+    )
+    return list(jobs.order_by("-actual_day", "-pk").values("id", "actual_day", "operation", "task__title")[:100])
+
+
+def _proposed_items(rows):
+    items = []
+    for row in rows:
+        qty = row["suggested"]
+        if qty is None:
+            raise ValidationError("Сначала укажите фактический расход в журнале работ.")
+        reserve = row["reserved_first"]
+        if row["counted"]:
+            reserve = reserve.to_integral_value(rounding=ROUND_FLOOR)
+        used = min(qty, reserve)
+        items.append({"id": row["id"], "free": str(qty - used), "reserved": str(used)})
+    return items
+
+
+def attach_expense(assay, user, selection):
+    """В транзакции бланка проводим только выбранную складскую заявку из журнала."""
+    if (not isinstance(selection, dict) or set(selection) != {"worklog", "revision"}
+            or type(selection["worklog"]) is not int or not isinstance(selection["revision"], str)):
+        raise ValidationError("Выберите запись журнала и проверьте расход.")
+    try:
+        work, (data, members, before) = _read_work(selection["worklog"], user, lock=True)
+    except WorkLog.DoesNotExist as exc:
+        raise ExpenseConflict("Запись журнала не найдена. Обновите список.") from exc
+    if work.actor_id != user.pk or assay.actor_id != user.pk:
+        raise PermissionDenied
+    if data["assay_id"] or data["posted"]:
+        raise ExpenseConflict("Эта запись уже привязана к бланку или проведена. Повторного списания нет.")
+    if not constant_time_compare(data["revision"], selection["revision"]):
+        raise ExpenseConflict("Заявка или остатки изменились. Обновите расход и проверьте его ещё раз.")
+    if data["changed"] or not data["editable"]:
+        raise ValidationError("Сверьте состав работы и сохраните факт в журнале.")
+    ensure_journal_open(work)
+    if not before and not data["saved_by"]:
+        _save(work, user, data, members, before, _proposed_items(data["rows"]))
+    if not work.expense_lines.exists():
+        raise ValidationError("Все количества нулевые. Сохраните бланк без списания или измените факт.")
+    request = WorkExpenseRequest.objects.select_for_update().get(worklog=work)
+    request.assay = assay
+    request.save(update_fields=["assay"])
+    if data["can_post"]:
+        post_expense(work.pk, user)
+    record(user, request, {"действие": "Привязка расхода к бланку", "бланк": assay.pk,
+                           "журнал": work.pk, "проведено": data["can_post"]})
+    return {"worklog": work.pk, "posted": data["can_post"]}
 
 
 @staff_api("GET", "POST")

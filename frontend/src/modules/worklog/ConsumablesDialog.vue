@@ -4,6 +4,7 @@
       <template v-if="sheet">
         <h3>{{ sheet.operation }}</h3>
         <p class="meta">{{ [sheet.task, sheet.actor, formatTime(sheet.day)].filter(Boolean).join(' · ') }}</p>
+        <p v-if="sheet.assay_id" class="meta">Связано с бланком №{{ sheet.assay_id }}</p>
         <div class="scope">
           <div>
             <strong v-if="sheet.size">{{ sheet.samples }} из {{ sheet.size }} проб задачи</strong>
@@ -17,7 +18,7 @@
 
         <p v-if="sheet.changed && !sheet.posted" class="warn">Состав работы изменился. Перед списанием нужно заново сверить и сохранить факт.</p>
         <p v-if="editing" class="meta">Укажите, сколько ушло на эту работу. Если позицию не использовали, поставьте 0.</p>
-        <p v-else-if="!sheet.rows.length">Для этой работы нет плана в штуках или упаковках и строк расхода.</p>
+        <p v-else-if="!sheet.rows.length">Для этой работы нет плана или строк расхода.</p>
         <p v-else-if="!sheet.has_lines && !sheet.saved_by">Автор записи или руководитель должен сохранить факт перед списанием.</p>
 
         <form @submit.prevent="save">
@@ -34,7 +35,7 @@
                 Списано {{ quantity(row.spent) }} · В других заявках {{ quantity(row.pending) }} · Осталось {{ quantity(row.remaining) }}
               </small>
               <small v-if="editing && row.suggested == null && row.plan">Пробы не выбраны. Введите факт вручную.</small>
-              <small v-if="!sheet.posted && row.counted">
+              <small v-if="!sheet.posted">
                 Свободно {{ quantity(row.available) }} {{ row.unit }}<template v-if="+row.reserve"> · Резерв задачи {{ quantity(row.reserve) }}</template>
               </small>
             </div>
@@ -42,30 +43,37 @@
               <small>Расчёт</small>
               <strong v-if="reference(row) != null">{{ quantity(reference(row)) }} {{ row.unit }}</strong>
               <span v-else>—</span>
-              <button v-if="editing && row.suggested != null && row.total !== row.suggested"
-                      type="button" class="reset" :disabled="busy" @click="setTotal(row, row.suggested)">По расчёту</button>
+              <button v-if="editing && row.suggested != null && quantity(stockValue(row)) !== quantity(row.suggested)"
+                      type="button" class="reset" :disabled="busy" @click="resetTotal(row)">По расчёту</button>
             </div>
             <div class="amount actual">
-              <template v-if="editing && row.counted">
-                <label>
-                  <small>Факт, {{ row.unit }}</small>
-                  <input inputmode="numeric" :aria-label="'Факт · ' + row.name" :value="row.total" :disabled="busy"
-                         required maxlength="12" pattern="[0-9]+" @input="setTotal(row, $event.target.value)" />
-                </label>
+              <template v-if="editing">
+                <small class="unit">
+                  Факт<template v-if="!row.units.length">, {{ row.unit }}</template>
+                  <select v-else :aria-label="'Единица · ' + row.name" :value="row.inputUnit"
+                          :disabled="busy || (row.total !== '' && !split(row))" @change="changeUnit(row, $event.target.value)">
+                    <option v-for="unit in row.units" :key="unit">{{ unit }}</option>
+                  </select>
+                </small>
+                <input :inputmode="row.counted ? 'numeric' : 'decimal'" :aria-label="'Факт · ' + row.name"
+                       :value="row.total" :disabled="busy" required @input="setTotal(row, $event.target.value)" />
+                <small v-if="row.inputUnit !== row.unit && stockValue(row) != null" class="converted">
+                  = {{ quantity(stockValue(row)) }} {{ row.unit }}
+                </small>
                 <label v-if="+row.reserve || +row.fromReserve">
-                  <small>Из резерва</small>
-                  <input v-model="row.fromReserve" inputmode="numeric" :aria-label="'Из резерва · ' + row.name"
-                         :disabled="busy" required maxlength="12" pattern="[0-9]+" />
+                  <small>Из резерва, {{ row.inputUnit }}</small>
+                  <input v-model="row.fromReserve" :inputmode="row.counted ? 'numeric' : 'decimal'"
+                         :aria-label="'Из резерва · ' + row.name" :disabled="busy" required />
                 </label>
               </template>
               <template v-else>
                 <small>{{ sheet.posted ? 'Списано' : 'Факт' }}</small>
-                <strong v-if="sheet.has_lines || sheet.saved_by">{{ quantity(Number(row.total).toFixed(4)) }} {{ row.unit }}</strong>
+                <strong v-if="sheet.has_lines || sheet.saved_by">{{ quantity(row.total) }} {{ row.unit }}</strong>
                 <span v-else>—</span>
                 <small v-if="+row.reserved">Из резерва {{ quantity(row.reserved) }}</small>
               </template>
-              <small v-if="difference(row)" :class="difference(row) > 0 ? 'warn' : 'good'">
-                {{ difference(row) > 0 ? '+' : '' }}{{ quantity(difference(row)) }} {{ row.unit }}
+              <small v-if="delta(row)" :class="delta(row).startsWith('+') ? 'warn' : 'good'">
+                {{ delta(row) }} {{ row.unit }}
               </small>
             </div>
             <div v-if="!sheet.posted && warning(row)" class="warn line-note">{{ warning(row) }}</div>
@@ -94,7 +102,8 @@
           </div>
           <div v-else class="actions">
             <button v-if="sheet.editable" type="button" :disabled="busy || stale" @click="edit">Изменить факт</button>
-            <button v-if="sheet.approvable" type="button" class="primary" :disabled="busy || stale" @click="confirming = true">Провести расход</button>
+            <button v-if="sheet.approvable && !draftOnly" type="button" class="primary" :disabled="busy || stale" @click="confirming = true">Провести расход</button>
+            <button v-if="draftOnly" type="button" class="primary" :disabled="busy" @click="$emit('close')">К бланку</button>
           </div>
         </template>
       </template>
@@ -110,9 +119,9 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { fetchApi, postApi } from '../../services/api'
 import { formatTime } from '../natcenter/stages'
 import StatsDialog from '../natcenter/StatsDialog.vue'
-import { asCount, prepareRow, quantity, setTotal, split } from './consumables'
+import { changeUnit, difference, prepareRow, quantity, resetTotal, setTotal, split, stockValue, warning } from './consumables'
 
-const props = defineProps({ workId: { type: Number, required: true } })
+const props = defineProps({ workId: { type: Number, required: true }, draftOnly: Boolean })
 const emit = defineEmits(['close', 'changed'])
 const endpoint = '/api/worklog/' + props.workId + '/consumables/'
 const sheet = shallowRef(null)
@@ -123,25 +132,13 @@ const editing = ref(false)
 const notice = ref('')
 const error = ref('')
 const stale = ref(false)
-const items = computed(() => rows.value.filter(r => r.counted).map(split))
+const items = computed(() => rows.value.map(split))
 const invalid = computed(() => items.value.includes(null))
 const reference = row => editing.value || !sheet.value.saved_by ? row.suggested : row.baseline
 
-function difference(row) {
-  if (reference(row) == null || (!editing.value && !sheet.value.has_lines && !sheet.value.saved_by)) return 0
-  return asCount(row.total) == null ? 0 : Number(row.total) - Number(reference(row))
-}
-
-function warning(row) {
-  if (!row.counted) return editing.value ? 'Эта позиция внесена в журнал вручную и сохранится без изменений.' : ''
-  if (editing.value && asCount(row.total) == null) return 'Укажите целое количество от 0.'
-  if (editing.value && !split(row)) return 'Проверьте количество из резерва задачи.'
-  if (!Number(row.total) || (!editing.value && !sheet.value.has_lines)) return ''
-  if (!row.usable) return 'Позиция не допущена к списанию или истёк срок годности.'
-  if (Number(row.fromReserve) > Number(row.reserve)) return 'Не хватает резерва этой задачи.'
-  const missing = Number(row.total) - Number(row.fromReserve) - Number(row.available)
-  if (missing > 0) return 'Не хватает ' + quantity(missing.toFixed(4)) + ' ' + row.unit + ' на складе. Для списания пополните остаток или проверьте факт.'
-  return row.remaining != null && Number(row.total) > Number(row.remaining) ? 'Факт превышает остаток плана задачи.' : ''
+function delta(row) {
+  if (!editing.value && !sheet.value.has_lines && !sheet.value.saved_by) return ''
+  return difference(row, reference(row))
 }
 
 function edit() {
@@ -210,7 +207,7 @@ small, .meta { display: block; font-size: 13px; color: #526576; }
 .scope strong { color: #235284; }
 .done { color: #076156; background: #d7f3e8; }
 .draft { background: white; color: #235284; border: 1px solid #c9daeb; }
-.line { display: grid; grid-template-columns: minmax(0, 1fr) 100px 126px; align-items: start; gap: 8px 16px;
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 116px 144px; align-items: start; gap: 8px 16px;
   padding: 14px 0; border-top: 1px solid #dde7ee; }
 .line:last-of-type { margin-bottom: 12px; border-bottom: 1px solid #dde7ee; }
 .product strong { font-size: 15px; }
@@ -218,6 +215,9 @@ small, .meta { display: block; font-size: 13px; color: #526576; }
 .amount { text-align: right; font-variant-numeric: tabular-nums; }
 .amount strong { font-size: 17px; line-height: 2.2; }
 .actual strong, .good { color: #08695e; }
+.unit { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.converted { color: #225484; font-weight: 600; }
+select { padding: 3px 4px; background: #edf7f6; color: #095e56; border: 1px solid #b2d8d1; border-radius: 6px; font: inherit; }
 .warn { color: #904506; }
 .line-note { grid-column: 1 / -1; font-size: 13px; }
 label { display: block; }
@@ -235,6 +235,7 @@ button:not(.primary):enabled:hover { background: #edf6f6; }
   .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
   .product { grid-column: 1 / -1; }
   .amount { text-align: left; }
+  .unit { justify-content: flex-start; }
   button.reset { margin: 0; }
   .actions small { width: 100%; }
 }

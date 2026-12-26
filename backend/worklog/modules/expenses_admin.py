@@ -113,7 +113,7 @@ def expense_view(self, request, object_id):
     work = get_object_or_404(WorkLog, pk=object_id)
     if not can_post(request.user) and not can_edit_pending(request.user, work):
         raise PermissionDenied
-    calculated = uses_counts(work) or bool(getattr(getattr(work, "expense_request", None), "estimate", None))
+    calculated = needs_review(work) or bool(getattr(getattr(work, "expense_request", None), "estimate", None))
     FormSet = inlineformset_factory(WorkLog, WorkExpenseLine, form=ExpenseLineForm, formset=ExpenseSet,
         fields=("lot", "qty", "mode"), extra=1, can_delete=True)
     formset = FormSet(request.POST if request.method == "POST" and request.POST.get("action") == "save" else None,
@@ -157,9 +157,9 @@ def expense_view(self, request, object_id):
     return HttpResponse(engines["django"].from_string(PAGE).render(context, request))
 
 
-def uses_counts(work):
+def needs_review(work):
     return work.expense_lines.filter(lot__unit__in=COUNT_UNITS).exists() or (
-        work.task_id and work.task.material_plans.filter(active=True, unit_snapshot__in=COUNT_UNITS).exists()
+        work.task_id and work.task.material_plans.filter(active=True).exists()
     )
 
 
@@ -172,7 +172,7 @@ def expense_state(posting):
 class RequestAdmin(admin.ModelAdmin):
     list_display = ("id", "worklog", "display_state", "posted_by", "posted_at", "open_expense")
     list_filter = ("status",)
-    readonly_fields = ("worklog", "status", "posted_by", "posted_at", "created_at", "open_expense")
+    readonly_fields = ("worklog", "assay", "status", "posted_by", "posted_at", "created_at", "open_expense")
     fields = readonly_fields
     @admin.display(description="Состояние", ordering="status")
     def display_state(self, obj):
@@ -207,7 +207,7 @@ def install(site):
     def link(self, obj):
         if obj is None or not obj.pk:
             return ("Для расчёта расходников сохраните работу без строк и откройте «Расходники» в журнале. "
-                    "Ручной расход без штучных позиций и их плана при наличии разрешения спишется сразу.")
+                    "Без плана задачи ручной расход массы и объёма при наличии разрешения спишется сразу.")
         return format_html('<a href="{}">Строки расхода / подтверждение</a>', reverse("admin:lab_worklog_expense", args=[obj.pk]))
     link.short_description = "Расход"
     ma.expense_link = MethodType(link, ma)
@@ -217,7 +217,7 @@ def install(site):
         if not change and work.expense_lines.exists():
             record(request.user, work, {"действие": "Строки расхода при сохранении работы",
                 "строки": list(work.expense_lines.order_by("pk").values("id", "lot_id", "qty", "mode"))})
-            if not uses_counts(work) and can_post(request.user):
+            if not needs_review(work) and can_post(request.user):
                 post_expense(work.pk, request.user)
     def task_samples(self, request):
         if not active(request.user):

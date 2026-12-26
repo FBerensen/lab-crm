@@ -33,13 +33,14 @@
 
         <div class="toolbar-group">
           <button @click="printBlank" class="tb-btn">🖨️ Печать</button>
-          <button @click="saveAssay" :disabled="!balanceOk || saving" class="tb-btn tb-btn-save">
+          <button v-if="!expenseId" @click="saveAssay()" :disabled="!balanceOk || saving" class="tb-btn tb-btn-save">
             💾 Сохранить в папку автора (.xlsx)
           </button>
         </div>
       </div>
 
-      <div v-if="saveMessage" class="save-banner" :class="{ 'save-error': saveMessage.startsWith('❌') }">
+      <ExpenseChoice v-model:work-id="expenseId" :jobs="jobs" :saving="saving" :ready="balanceOk" @issue="saveAssay" />
+      <div v-if="saveMessage" class="save-banner" role="status" :class="{ 'save-error': saveMessage.startsWith('❌') }">
         {{ saveMessage }}
       </div>
     </div>
@@ -323,7 +324,14 @@
             <td>{{ a.effective_reactions }} (÷{{ a.split_tubes }})</td>
             <td>{{ a.program_1 }}</td>
             <td>{{ a.instrument }}</td>
-            <td><code>{{ a.journal_file_path || '—' }}</code></td>
+            <td>
+              <code>{{ a.journal_file_path || '—' }}</code>
+              <div v-if="a.expense">
+                <router-link :to="{ name: 'worklog', query: { expense: a.expense.worklog } }">
+                  Журнал №{{ a.expense.worklog }} · {{ a.expense.status === 'posted' ? 'Списано' : 'На подтверждении' }}
+                </router-link>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -335,8 +343,11 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { fetchApi, postApi } from '../../services/api'
 import ContextualTips from '../../components/ContextualTips.vue'
+import ExpenseChoice from './ExpenseChoice.vue'
 
 const assays = ref([])
+const jobs = ref([])
+const expenseId = ref(null)
 const presets = ref([])
 const thermocyclers = ref([])
 const selectedPresetKey = ref('')
@@ -518,7 +529,8 @@ function printBlank() {
   window.print()
 }
 
-async function saveAssay() {
+async function saveAssay(expense = null) {
+  if (saving.value || (expense?.worklog ?? null) !== expenseId.value) return
   saveMessage.value = 'Сохраняем бланк ВНИИР...'
   const firstPlate = setupForm.blocks_json.find(b => b.plate)?.plate || setupForm.forward_primer_seq || 'ПЦР'
   const numericTa = parseFloat(String(annealingText.value).replace(',', '.'))
@@ -532,8 +544,14 @@ async function saveAssay() {
   }
   saving.value = true
   try {
+    if (expense) payload.expense = expense
     const data = await postApi('/api/assays/', payload)
     saveMessage.value = `✅ Бланк сохранён в папке автора: media/${data.journal_file_path}`
+    if (data.expense) {
+      jobs.value = jobs.value.filter(job => job.id !== data.expense.worklog)
+      expenseId.value = null
+      saveMessage.value += data.expense.posted ? ' · Расход списан со склада.' : ' · Заявка ждёт подтверждения.'
+    }
     await loadAll()
   } catch (error) {
     saveMessage.value = `❌ ${error.message}`
@@ -549,6 +567,7 @@ async function loadAll() {
       fetchApi('/api/assays/presets/')
     ])
     assays.value = aData.assays || []
+    jobs.value = aData.expenses || []
     presets.value = pData.presets || []
     thermocyclers.value = pData.thermocyclers || []
     selectCycler(selectedCyclerName.value)

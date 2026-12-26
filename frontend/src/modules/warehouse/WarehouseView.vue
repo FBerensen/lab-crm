@@ -23,9 +23,9 @@
             <td><code>{{ lot.code }}</code></td>
             <td><strong>{{ lot.name }}</strong></td>
             <td>{{ lot.category }}</td>
-            <td>{{ lot.quantity }} {{ lot.unit }}</td>
-            <td>{{ lot.reserved }} {{ lot.unit }}</td>
-            <td><strong>{{ lot.free }} {{ lot.unit }}</strong></td>
+            <td class="qty">{{ quantity(lot.quantity) }} {{ lot.unit }}</td>
+            <td class="qty">{{ quantity(lot.reserved) }} {{ lot.unit }}</td>
+            <td class="qty"><strong>{{ quantity(lot.free) }} {{ lot.unit }}</strong></td>
             <td>{{ lot.storage_place }}</td>
             <td>{{ lot.expiry }}</td>
             <td>{{ lot.released ? '✅ Допущен' : '⏳ На проверке' }}</td>
@@ -42,6 +42,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { fetchApi } from '../../services/api'
+import { quantity } from '../worklog/consumables'
 
 const lots = ref([])
 onMounted(async () => {
@@ -53,3 +54,7 @@ onMounted(async () => {
   }
 })
 </script>
+
+<style scoped>
+.qty { white-space: nowrap; font-variant-numeric: tabular-nums; }
+</style>

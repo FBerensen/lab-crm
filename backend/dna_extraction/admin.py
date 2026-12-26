@@ -125,6 +125,8 @@ class PlanForm(forms.ModelForm):
     class Meta:
         model=TaskMaterialPlan
         fields="__all__"
+        localized_fields = ("planned_qty",)
+        widgets = {"planned_qty": forms.TextInput(attrs={"inputmode": "decimal"})}
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         user=getattr(self,"request_user",None)
@@ -132,6 +134,8 @@ class PlanForm(forms.ModelForm):
             qs=Task.objects.exclude(status="Завершено")
             if user and not lead(user):qs=qs.filter(owner=user)
             self.fields["task"].queryset=qs
+        if "lot" in self.fields:
+            self.fields["lot"].queryset = self.fields["lot"].queryset.select_related("production_record")
 
 REPORT="""
 {% extends "admin/base_site.html" %}{% block content %}<h1>План и остаточная потребность задач</h1>

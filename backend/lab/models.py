@@ -959,6 +959,8 @@ class WorkExpenseRequest(models.Model):
     posted_at = models.DateTimeField('Когда проведён', null=True, blank=True)
     created_at = models.DateTimeField('Когда создан', auto_now_add=True)
     estimate = models.JSONField('Расчёт расходников при сохранении факта', null=True, editable=False)
+    assay = models.OneToOneField('AssaySetup', verbose_name='Бланк', related_name='work_expense',
+                                 on_delete=models.PROTECT, null=True, editable=False)
 
     class Meta:
         verbose_name = 'Расход по журналу'
@@ -1141,7 +1143,7 @@ class TaskMaterialPlan(models.Model):
     distribution = models.CharField(
         'Расчёт расходников', max_length=12, default='share',
         choices=[('share', 'По доле обработанных проб'), ('once', 'Остаток плана целиком')],
-        help_text='Для штук и упаковок. Уже списанное и другие заявки вычитаются из доступного плана.',
+        help_text='Масса и объём учитываются до 4 знаков после запятой, штуки и упаковки целиком. Из плана вычитаются списания и другие заявки.',
     )
     unit_snapshot = models.CharField('Единица учёта', max_length=20)
     active = models.BooleanField('Учитывать в плане', default=True)

@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 from decimal import Decimal
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import connection, transaction
 from django.db.models import Count, F, Prefetch, Q, Value
@@ -33,7 +33,7 @@ from equipment.models import Instrument, InstrumentBooking
 from natcenter.models import NatCenterBatch, NatCenterAliquot, NatCenterStageEvent
 from knowledge.models import KnowledgeArticle
 from lab.worklog6_permissions import can_post
-from worklog.consumables import with_expenses
+from worklog.consumables import ExpenseConflict, attach_expense, available_expenses, with_expenses
 
 
 logger = logging.getLogger(__name__)
@@ -389,8 +389,11 @@ def _save_assay(user, body):
             final_conc=Decimal(str(row["final_conc"])),
             volume_per_rxn_ul=Decimal(str(row["volume_per_rxn_ul"])),
         )
-    saved_path = export_assay_to_author_folder(assay)
-    return JsonResponse({"id": assay.pk, "journal_file_path": saved_path, "status": "saved"}, status=201)
+    result = {"id": assay.pk, "status": "saved"}
+    if "expense" in body:
+        result["expense"] = attach_expense(assay, user, body["expense"])
+    result["journal_file_path"] = export_assay_to_author_folder(assay)
+    return JsonResponse(result, status=201)
 
 
 @staff_api("GET", "POST")
@@ -398,10 +401,15 @@ def api_assays(request, body=None):
     if request.method == "POST":
         try:
             return _save_assay(request.user, body)
+        except ExpenseConflict as exc:
+            return JsonResponse({"error": str(exc)}, status=409)
+        except PermissionDenied:
+            return JsonResponse({"error": "Выберите собственную запись журнала."}, status=403)
         except OSError:
             logger.exception("Не удалось сохранить файл журнала")
             return JsonResponse({"error": "Не удалось записать файл журнала."}, status=500)
 
+    approver = can_post(request.user)
     items = [
         {
             "id": a.pk,
@@ -419,10 +427,12 @@ def api_assays(request, body=None):
             "instrument": str(a.instrument) if a.instrument_id else "—",
             "actor": a.actor.username if a.actor_id else "—",
             "journal_file_path": a.journal_file_path,
+            "expense": ({"worklog": a.work_expense.worklog_id, "status": a.work_expense.status}
+                        if hasattr(a, "work_expense") and (a.actor_id == request.user.pk or approver) else None),
         }
-        for a in AssaySetup.objects.select_related("actor", "instrument").order_by("-actual_day", "-pk")[:50]
+        for a in AssaySetup.objects.select_related("actor", "instrument", "work_expense").order_by("-actual_day", "-pk")[:50]
     ]
-    return JsonResponse({"assays": items})
+    return JsonResponse({"assays": items, "expenses": available_expenses(request.user)})
 
 
 @staff_api("POST")

@@ -43,8 +43,11 @@ class UsageFixtures(Fixtures):
         return self.client.post(self.url, body, content_type="application/json")
 
     def save_body(self, qty="5", reserved="0"):
-        return {"action": "save", "revision": self.sheet()["revision"],
-                "items": [{"id": self.labels.pk, "free": qty, "reserved": reserved}]}
+        data = self.sheet()
+        items = [{"id": self.labels.pk, "free": qty, "reserved": reserved}]
+        items.extend({"id": r["id"], "free": r["free"], "reserved": r["reserved"]}
+                     for r in data["rows"] if r["id"] != self.labels.pk)
+        return {"action": "save", "revision": data["revision"], "items": items}
 
     def post_body(self):
         return {"action": "post", "revision": self.sheet()["revision"]}
@@ -63,7 +66,7 @@ class ConsumablesTests(UsageFixtures, TestCase):
         self.assertEqual((data["samples"], data["size"]), (2, 5))
         self.assertTrue(data["editable"])
         self.assertFalse(data["approvable"])
-        self.assertEqual([r["suggested"] for r in data["rows"]], ["4", "3"])
+        self.assertEqual([r["suggested"] for r in data["rows"]], ["40.0000", "4", "3"])
         self.assertEqual(self.send(self.post_body()).status_code, 403)
         self.assertFalse(WorkExpenseRequest.objects.exists())
         self.assertEqual(self.balance(self.labels)[0], 60)
@@ -210,6 +213,103 @@ class ConsumablesTests(UsageFixtures, TestCase):
         entry = WorkLog.objects.get(operation="Client operation")
         self.assertEqual(entry.expense_request.status, "pending")
         self.assertEqual(self.balance(self.labels)[0], 60)
+
+
+class MeasuredExpenseTests(UsageFixtures, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.plan.active = False
+        self.plan.save()
+        self.ink = Lot.objects.create(name="Чернила", unit="мл", quantity=Decimal("10"))
+        self.ink_plan = self.add_plan(self.ink, "3.125")
+
+    def fact(self, free, reserved="0"):
+        return {"action": "save", "revision": self.sheet()["revision"],
+                "items": [{"id": self.ink.pk, "free": free, "reserved": reserved}]}
+
+    def test_fractional_plan_appears_even_without_counted_items(self):
+        self.client.force_login(self.executor)
+        self.assertTrue(self.client.get(reverse("api_worklog")).json()["worklogs"][0]["expenses"])
+        entry, = self.client.get(self.passport).json()["entries"]["rows"]
+        self.assertEqual(entry["status"], "draft")
+        row, = self.sheet()["rows"]
+        self.assertFalse(row["counted"])
+        self.assertEqual(row["suggested"], "1.2500")
+        self.assertEqual(self.send(self.fact("1,275")).status_code, 200)
+        self.assertEqual(self.balance(self.ink)[0], 10)
+        self.assertEqual(self.send(self.post_body()).status_code, 403)
+        self.client.force_login(self.stock)
+        body = self.post_body()
+        self.assertTrue(self.send(body).json()["created"])
+        self.assertFalse(self.send(body).json()["created"])
+        self.assertEqual(self.balance(self.ink)[0], Decimal("8.7250"))
+        self.assertEqual(self.sheet()["rows"][0]["baseline"], "1.2500")
+        self.assertEqual(Movement.objects.get(worklog=self.work).qty, Decimal("1.275"))
+
+    def test_mixed_save_preserves_reserve_and_corrected_values(self):
+        self.plan.active = True
+        self.plan.save()
+        stamp = Lot.objects.create(name="Краска", unit="мкл", quantity=1000)
+        toner = Lot.objects.create(name="Тонер", unit="г", quantity=10)
+        self.add_plan(stamp, "311.25")
+        self.add_plan(toner, "3.125", "once")
+        Movement.objects.create(task=self.task, lot=toner, kind="reserve", qty=Decimal("1.2"),
+                                actor=self.leader, note="Резерв для печати")
+        sheet = self.sheet()
+        self.assertEqual([r["suggested"] for r in sheet["rows"]], ["4", "1.2500", "124.5000", "3.1250"])
+        self.assertEqual(Decimal(sheet["rows"][-1]["reserved_first"]), Decimal("1.2"))
+        items = [{"id": lot.pk, "free": qty, "reserved": used}
+                 for lot, qty, used in [(self.labels, "5", "0"), (self.ink, "0", "0"),
+                                        (stamp, "0.0001", "0"), (toner, "1,925", "1.2")]]
+        body = {"action": "save", "revision": sheet["revision"], "items": items}
+        self.assertEqual(self.send(body).status_code, 200)
+        self.assertEqual(self.balance(toner), (10, Decimal("1.2")))
+        self.assertEqual(self.send(body).status_code, 409)
+        self.assertTrue(self.send(self.post_body()).json()["created"])
+        self.assertEqual(self.balance(self.labels)[0], 55)
+        self.assertEqual(self.balance(self.ink)[0], 10)
+        self.assertEqual(self.balance(stamp)[0], Decimal("999.9999"))
+        self.assertEqual(self.balance(toner), (Decimal("6.875"), 0))
+        self.assertEqual(Movement.objects.filter(worklog=self.work).count(), 4)
+
+    def test_invalid_fractions_are_never_silently_rounded_or_converted(self):
+        body = self.fact("0.3")
+        for value in ("1.23456", "0,00001", "1.5,2", "-1", "1e2", "NaN", "1 мкл", "1000000000000", 0.1, True):
+            body["items"][0]["free"] = value
+            self.assertEqual(self.send(body).status_code, 400, value)
+        self.assertEqual(self.send(self.fact("999999999999.9999", "0.0001")).status_code, 400)
+        body["items"][0].update(free="0.5", unit="г")
+        self.assertEqual(self.send(body).status_code, 400)
+        self.assertFalse(WorkExpenseRequest.objects.exists())
+
+    def test_all_stock_mass_and_volume_units_and_rounding_boundary(self):
+        self.ink_plan.planned_qty = Decimal("1.2349")
+        self.ink_plan.save()
+        for unit in ("кг", "л", "г", "мкг", "мкл"):
+            self.add_plan(Lot.objects.create(name=unit, unit=unit, quantity=5), "1.2349")
+        self.assertEqual([r["suggested"] for r in self.sheet()["rows"]], ["0.4940"] * 6)
+        other = WorkLog.objects.create(task=self.task, actor=self.executor, operation="Учёт", detail="Другая запись")
+        self.line(self.ink, "0.8001", work=other)
+        self.assertEqual(self.sheet()["rows"][0]["suggested"], "0.4348")
+        self.assertTrue(post_expense(other.pk, self.leader))
+        self.assertEqual(self.sheet()["rows"][0]["suggested"], "0.4348")
+
+    def test_volume_plan_stops_inline_posting_in_admin(self):
+        self.lot = self.ink
+        self.grant(self.executor)
+        self.assertEqual(self.client_work(self.executor).status_code, 302)
+        self.assertEqual(WorkLog.objects.get(operation="Client operation").expense_request.status, "pending")
+        self.assertEqual(self.balance(self.ink)[0], 10)
+
+    def test_admin_plan_accepts_decimal_comma_and_point(self):
+        url = reverse("admin:lab_taskmaterialplan_change", args=[self.ink_plan.pk])
+        for text in ("2,0125", "2.0125"):
+            response = self.client.post(url, {
+                "planned_qty": text, "distribution": "share", "active": "on", "note": "", "_save": "Save",
+            })
+            self.assertEqual(response.status_code, 302)
+            self.ink_plan.refresh_from_db()
+            self.assertEqual(self.ink_plan.planned_qty, Decimal("2.0125"))
 
 
 @skipUnless(connection.vendor == "postgresql", "Requires PostgreSQL row locking")
