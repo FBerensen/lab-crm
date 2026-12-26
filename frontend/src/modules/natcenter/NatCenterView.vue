@@ -80,6 +80,10 @@
                   <div>{{ row.notes }}</div>
                 </details>
                 <button class="history" @click="history = row">История · {{ completed(row.marks) }}/4</button>
+                <router-link v-if="!session.natcenter_only" class="passport-link"
+                             :to="{ name: 'samples', query: row.sample_id ? { sample: row.sample_id, from: 'natcenter' } : { batch: row.id, from: 'natcenter' } }">
+                  {{ row.sample_id ? 'Паспорт' : 'Карточка' }} ↗
+                </router-link>
               </td>
               <td v-for="stage in stages" :key="stage.id">
                 <span class="mobile-title">{{ stage.title }}</span>
@@ -256,6 +260,9 @@ details { font-size: 13px; }
 details div { white-space: pre-wrap; }
 summary { color: #475569; cursor: pointer; }
 .sample button.history { color: #08695e; border: 0; padding: 4px 0; font-size: 13px; font-weight: 600; }
+.passport-link { display: inline-block; color: #25578e; font-weight: 600; font-size: 13px; margin-right: 4px; padding: 4px 0; text-decoration: none; }
+.history + .passport-link { margin-left: 10px; }
+.passport-link:hover { text-decoration: underline; }
 button.mark {
   width: 100%; min-height: 78px; display: grid; gap: 3px; align-content: center; text-align: left;
   padding: 10px; border: 1px dashed #c7d4da; background: #f9fbfc; color: #516576; font-size: 13px;

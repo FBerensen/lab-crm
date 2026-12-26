@@ -3,7 +3,8 @@ import json
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
-from lab.models import Audit, Lot, Sample, SourceBlock, StoragePlace
+from lab.models import Audit, Lot, Sample, SampleCustody, SourceBlock, StoragePlace
+from lab.sample_projects8a import graph_lock
 from lab.storage8d import move_block
 
 
@@ -66,6 +67,8 @@ def place_material(
     if not modeladmin.get_queryset(request).filter(pk=object_id).exists():
         raise PermissionDenied
 
+    if group == "samples":
+        graph_lock()
     try:
         obj = model.objects.select_for_update().get(pk=object_id)
     except model.DoesNotExist:
@@ -99,6 +102,15 @@ def place_material(
     if group == "blocks":
         obj = move_block(obj.pk, destination_id, user, expected_revision)
     else:
+        if group == "samples":
+            last = obj.custody_events.first()
+            if last and last.action == SampleCustody.Action.ISSUE:
+                raise ValidationError("Проба выдана сотруднику. Сначала оформите возврат в паспорте.")
+            SampleCustody.objects.create(
+                sample=obj, revision=last.revision + 1 if last else 1,
+                action=SampleCustody.Action.MOVE, actor=user, source_name=obj.location,
+                target_name=destination.name, comment="Размещение из складского журнала",
+            )
         obj.storage_place = destination
         obj.save(update_fields=["storage_place"])
         Audit.objects.create(

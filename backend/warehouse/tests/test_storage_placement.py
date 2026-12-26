@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TestCase
 
-from lab.models import Audit, Lot, Movement, Project, Sample, StoragePlace
+from lab.models import Audit, Lot, Movement, Project, Sample, SampleCustody, StoragePlace
 from lab.storage8z import place_material
 
 
@@ -57,6 +57,22 @@ class Storage8ZServiceTests(Storage8ZFixtures, TestCase):
         self.assertEqual(obj.original_location, original)
         self.assertEqual(obj.project_id, self.project.pk)
         self.assertEqual(obj.kind, "ДНК")
+        movement = obj.custody_events.get()
+        self.assertEqual((movement.source_name, movement.target_name), (self.source.name, self.target.name))
+
+    def test_outstanding_issue_cannot_be_overwritten_by_placement(self):
+        self.sample.storage_place = None
+        self.sample.location = ""
+        self.sample.save()
+        SampleCustody.objects.create(sample=self.sample, actor=self.user, recipient=self.user,
+                                     action=SampleCustody.Action.ISSUE, revision=1)
+        with self.assertRaisesMessage(ValidationError, "возврат"):
+            self.move(expected_place_id=None)
+        self.sample.refresh_from_db()
+        self.assertIsNone(self.sample.storage_place_id)
+        self.sample.storage_place = self.target
+        with self.assertRaisesMessage(ValidationError, "возврат"):
+            self.sample.full_clean()
 
     def test_lot_stock_fields_are_unchanged(self):
         fields = (

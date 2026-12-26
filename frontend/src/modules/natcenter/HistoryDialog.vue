@@ -8,6 +8,8 @@
       <button class="close" type="button" aria-label="Закрыть" @click="dialog.close()">×</button>
     </header>
     <div class="body">
+      <p v-if="row.catalog_number"><strong>ВИР {{ row.catalog_number }}</strong> · {{ row.variety }}</p>
+      <p v-if="row.notes">{{ row.notes }}</p>
       <p v-if="!events" role="status">Загружаем историю…</p>
       <ol v-else>
         <li v-for="(event, i) in events" :key="i">

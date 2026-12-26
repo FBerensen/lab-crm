@@ -113,6 +113,7 @@ def _row(batch, user, supervisor):
         marks[stage] = mark
     return {
         "id": batch.pk, "code": batch.display_code, "crop": batch.crop,
+        "sample_id": batch.sample_id if user.is_staff else None,
         "revision": batch.revision, "marks": marks,
         "catalog_number": batch.accession.catalog_number if batch.accession_id else "",
         "variety": batch.accession.variety if batch.accession_id else "",

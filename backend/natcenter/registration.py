@@ -36,6 +36,13 @@ def _identity(row):
     return _key(row["crop"]), row["catalog_number"]
 
 
+def _passport_conflict(material, crop, number):
+    if not material:
+        return False
+    return bool((material.vir_catalogue_number and material.vir_catalogue_number != number)
+                or (material.species and _key(material.species) != _key(crop)))
+
+
 def _catalog_lookup(crop, number):
     crop = _text(crop, "Культура", 120)
     number = _text(number, "№ кат. ВИР", 80)
@@ -61,9 +68,11 @@ def verify(request, body):
     if type(pk) is not int or type(revision) is not int or not (0 < pk < 2**63 and 0 <= revision < 2**31):
         raise ValidationError("Выберите образец.")
     batch = Batch.objects.filter(pk=pk, revision=revision, accession__isnull=True)
-    crop = batch.values_list("crop", flat=True).first()
-    if crop is not None:
-        entry = _catalog_lookup(crop, body.get("catalog_number", ""))
+    item = batch.select_related("sample__material_passport").first()
+    if item is not None:
+        entry = _catalog_lookup(item.crop, body.get("catalog_number", ""))
+        if item.sample_id and _passport_conflict(item.sample.material_passport, entry.crop, entry.catalog_number):
+            raise ValidationError("Проверьте культуру и № ВИР в паспорте пробы.")
         if body.get("variety") != entry.variety:
             raise ValidationError("Проверьте название сорта по справочнику.")
         if batch.update(accession=entry, verified_by=request.user, verified_at=timezone.now(), revision=F("revision") + 1):
@@ -75,14 +84,18 @@ def _codes(keys):
     existing = set(Batch.objects.filter(intake_key__in=keys).values_list("intake_key", flat=True))
     numbers = {code.rsplit(" №", 1)[1] for code in keys if " №" in code}
     matching = {}
+    materials = {}
     if numbers:
-        for sample in Sample.objects.filter(number__in=numbers).only("series", "number"):
+        for sample in Sample.objects.filter(number__in=numbers).select_related("material_passport").only(
+            "series", "number", "material_passport__species", "material_passport__vir_catalogue_number",
+        ):
             key = _key(sample.code)
             if key in keys:
                 matching[key] = sample.pk if key not in matching else None
+                materials[key] = sample.material_passport
         registered = set(Batch.objects.filter(sample_id__in=matching.values()).values_list("sample_id", flat=True))
         existing.update(k for k, pk in matching.items() if pk in registered)
-    return existing, matching
+    return existing, matching, materials
 
 
 def _prepare(rows, catalog):
@@ -106,7 +119,7 @@ def _prepare(rows, catalog):
 
     candidates = [r for r in prepared if not r["error"]]
     codes = Counter(_key(r["code"]) for r in candidates)
-    existing, matching = (set(), {}) if catalog else _codes(codes.keys())
+    existing, matching, materials = (set(), {}, {}) if catalog else _codes(codes.keys())
     identities = Counter(_identity(r) for r in candidates)
     numbers = {n for _, n in identities}
     known = {(a.crop_key, a.catalog_number): a for a in Accession.objects.filter(catalog_number__in=numbers)}
@@ -128,6 +141,8 @@ def _prepare(rows, catalog):
             row["error"] = "Найдено несколько проб с таким кодом. Уточните код."
         elif not reference:
             row["error"] = "Номер для этой культуры не найден в справочнике."
+        elif _passport_conflict(materials.get(key), reference.crop, reference.catalog_number):
+            row["error"] = "Культура или № ВИР не совпадают с паспортом пробы."
         elif row["variety"] and row["variety"] != reference.variety:
             row["error"] = f"Сорт не совпадает. В справочнике — {reference.variety}."
         else:
@@ -191,7 +206,7 @@ def upload(request):
     invalid = sum(bool(r["error"]) for r in prepared)
     # Подтверждение относится к конкретному списку и результату сверки этого сотрудника.
     token = Signer(salt="natcenter.import").signature(json.dumps(
-        [request.user.pk, kind, sheet, prepared], ensure_ascii=False, sort_keys=True,
+        [request.user.pk, kind, sheet, prepared, matching], ensure_ascii=False, sort_keys=True,
     ))
     if action == "preview":
         return JsonResponse({"rows": prepared, "total": len(rows), "valid": len(rows) - invalid,

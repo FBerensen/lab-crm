@@ -106,7 +106,52 @@ def populate():
             quantity=32, actor=manager, comment="Учебная запись",
         )
         volume.participants.add(*team[:2])
+        demo_passports(manager, today)
     return manager
+
+
+def demo_passports(manager, today):
+    from decimal import Decimal
+    from django.utils import timezone
+    from lab.models import (
+        Lot, MaterialPassport, NatCenterBatch, Project, Sample, SampleCustody, SampleRecord, StoragePlace,
+        Task, TaskMaterialPlan, WorkExpenseLine, WorkLog,
+    )
+
+    project = Project.objects.create(title="Коллекция Наццентра", kind="Госзадание", manager=manager)
+    other = Project.objects.create(title="Паспортизация коллекции", kind="Проект", manager=manager)
+    rack = StoragePlace.objects.create(name="Архив · Шкаф 1")
+    box = StoragePlace.objects.create(name="Коробка А", parent=rack)
+    StoragePlace.objects.create(name="Коробка Б", parent=rack)
+    samples = []
+    for i, batch in enumerate(NatCenterBatch.objects.select_related("accession").order_by("pk")[:8], 1):
+        passport = MaterialPassport.objects.create(
+            vir_catalogue_number=batch.accession.catalog_number, species=batch.crop, origin="Учебная коллекция",
+        )
+        sample = Sample.objects.create(
+            project=project, material_passport=passport, series="НЦ", number=str(i),
+            kind="Коллекционный образец", received_in_lab_date=timezone.localdate(batch.created_at),
+            storage_place=box, sampling_location="Учебный участок",
+        )
+        batch.sample = sample
+        batch.save(update_fields=["sample"])
+        SampleCustody.objects.create(sample=sample, revision=1, action="move", source_name="Приёмная",
+                                     target_name=box.name, actor=manager, comment="Регистрация коллекции")
+        samples.append(sample)
+    first = samples[0]
+    first.projects.add(other)
+    Sample.objects.create(series="ПР", number="1", kind="Другое", parent=first,
+                          material_passport=first.material_passport, project=project)
+    SampleRecord.objects.create(sample=first, text="Паспорт сверен с реестром коллекции.",
+                                author=manager, state="current", reviewer=manager, reviewed_at=timezone.now())
+    SampleRecord.objects.create(sample=first, text="Уточнено происхождение образца.", author=manager)
+    task = Task.objects.create(project=project, title="Проверка маркировки", owner=manager, reviewer=manager, due=today)
+    task.samples.add(*samples[:2])
+    work = WorkLog.objects.create(task=task, actor=manager, operation="Маркировка коробок", detail="Учебная запись")
+    work.samples.add(*samples[:2])
+    lot = Lot.objects.create(code="DEMO-LABEL", name="Этикетки", unit="шт", quantity=Decimal("60"))
+    TaskMaterialPlan.objects.create(task=task, lot=lot, planned_qty=Decimal("10"), created_by=manager, updated_by=manager)
+    WorkExpenseLine.objects.create(worklog=work, lot=lot, qty=Decimal("4"))
 
 
 def application(user, entry):
@@ -170,9 +215,14 @@ def check(base, entry):
     assert dashboard["progress"]["counts"]["complete"] == 53
     assert len(dashboard["stats"]["rows"]) == 3
     assert json.loads(get("api/natcenter/notifications/"))["unread"] == 1
+    sample_id = json.loads(get("api/passports/?scope=confirmed"))["rows"][0]["id"]
+    sample = f"api/passports/sample/{sample_id}/"
+    assert json.loads(get(sample))["batches"][0]["code"] == "DEMO-001"
+    assert json.loads(get(sample + "history/"))["total"] >= 5
+    assert json.loads(get(sample + "expenses/"))["entries"]["rows"][0]["samples"] == 2
     assert get("static/admin/css/base.css")
     assert get("assets/" + next((DIST / "assets").glob("index-*.js")).name)
-    print("OK: demo login, static files, 120 samples, 53 completed, goal and monthly report.")
+    print("OK: demo login, static files, 120 samples, 53 completed, plan, report and sample passport.")
 
 
 def main():

@@ -217,6 +217,10 @@ class Sample(models.Model):
                 raise ValidationError('Образец не может ссылаться на себя.')
         from .sample_dates import validate_sample_dates
         validate_sample_dates(self.sampling_date, self.received_in_lab_date)
+        if not self._state.adding and (self.storage_place_id or self.location):
+            last = self.custody_events.first()
+            if last and last.action == SampleCustody.Action.ISSUE:
+                raise ValidationError("Проба выдана сотруднику. Оформите возврат в паспорте.")
 
     def __str__(self):
         return self.code
@@ -1250,3 +1254,5 @@ from registry.models import MarkerDocument
 from users.models import Laboratory, LaboratoryMembership
 
 from natcenter.report_models import NatCenterMonthlyReport, NatCenterReportDelivery
+from samples.custody_models import SampleCustody
+from samples.record_models import SampleRecord

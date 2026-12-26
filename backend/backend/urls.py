@@ -16,6 +16,7 @@ urlpatterns = [
     path("api/register/", register, name="lab_register"),
     path("api/login/", LabLoginView.as_view(), name="lab_login"),
     path("api/logout/", LogoutView.as_view(next_page="/"), name="lab_logout"),
+    path("api/passports/", include("samples.urls")),
     path("api/", include("api.urls")),
     path("", lambda request: redirect(f"/{ADMIN_URL}")),
     path(ADMIN_URL, admin.site.urls),
