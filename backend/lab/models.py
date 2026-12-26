@@ -958,6 +958,7 @@ class WorkExpenseRequest(models.Model):
     posted_by = models.ForeignKey(USER, on_delete=models.PROTECT, related_name='posted_work_expenses', verbose_name='Провёл расход', null=True, blank=True)
     posted_at = models.DateTimeField('Когда проведён', null=True, blank=True)
     created_at = models.DateTimeField('Когда создан', auto_now_add=True)
+    estimate = models.JSONField('Расчёт расходников при сохранении факта', null=True, editable=False)
 
     class Meta:
         verbose_name = 'Расход по журналу'
@@ -1137,6 +1138,11 @@ class TaskMaterialPlan(models.Model):
     task = models.ForeignKey('Task', on_delete=models.PROTECT, related_name='material_plans', verbose_name='Задача')
     lot = models.ForeignKey('Lot', on_delete=models.PROTECT, related_name='task_material_plans', verbose_name='Складская позиция')
     planned_qty = models.DecimalField('Общий план на задачу', max_digits=16, decimal_places=4, validators=[MinValueValidator(Decimal('0.0001'))])
+    distribution = models.CharField(
+        'Расчёт расходников', max_length=12, default='share',
+        choices=[('share', 'По доле обработанных проб'), ('once', 'Остаток плана целиком')],
+        help_text='Для штук и упаковок. Уже списанное и другие заявки вычитаются из доступного плана.',
+    )
     unit_snapshot = models.CharField('Единица учёта', max_length=20)
     active = models.BooleanField('Учитывать в плане', default=True)
     note = models.TextField('Примечание', blank=True)

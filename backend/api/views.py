@@ -9,6 +9,7 @@ from django.db import connection, transaction
 from django.db.models import Count, F, Prefetch, Q, Value
 from django.db.models.functions import Concat
 from django.http import JsonResponse
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
@@ -31,6 +32,8 @@ from assays.services import (
 from equipment.models import Instrument, InstrumentBooking
 from natcenter.models import NatCenterBatch, NatCenterAliquot, NatCenterStageEvent
 from knowledge.models import KnowledgeArticle
+from lab.worklog6_permissions import can_post
+from worklog.consumables import with_expenses
 
 
 logger = logging.getLogger(__name__)
@@ -287,6 +290,11 @@ def api_worklog(request):
         }
         for t in Task.objects.select_related("project", "owner", "reviewer").order_by("-pk")[:100]
     ]
+    journals = list(WorkLog.objects.select_related("actor", "task").order_by("-actual_day", "-pk")[:100])
+    visible = WorkLog.objects.filter(pk__in=[w.pk for w in journals])
+    if not can_post(request.user):
+        visible = visible.filter(actor=request.user)
+    expenses = set(with_expenses(visible).values_list("pk", flat=True))
     logs = [
         {
             "id": w.pk,
@@ -295,10 +303,15 @@ def api_worklog(request):
             "task": str(w.task) if w.task_id else "—",
             "operation": w.operation,
             "detail": w.detail,
+            "expenses": w.pk in expenses,
         }
-        for w in WorkLog.objects.select_related("actor", "task").order_by("-actual_day", "-pk")[:100]
+        for w in journals
     ]
-    return JsonResponse({"tasks": tasks, "worklogs": logs})
+    return JsonResponse({
+        "tasks": tasks, "worklogs": logs,
+        "plans_url": reverse("admin:lab_taskmaterialplan_changelist"),
+        "new_entry_url": reverse("admin:lab_worklog_add"),
+    })
 
 
 @staff_api("GET")

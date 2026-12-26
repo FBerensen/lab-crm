@@ -149,7 +149,7 @@ REPORT="""
 
 class PlanAdmin(ReadMixin,admin.ModelAdmin):
     form=PlanForm
-    list_display=("task","lot","planned_qty","unit_snapshot","active","updated_at")
+    list_display=("task","lot","planned_qty","unit_snapshot","distribution","active","updated_at")
     list_filter=("active","task__project","task__status")
     readonly_fields=("unit_snapshot","created_by","created_at","updated_by","updated_at","report_link")
     def has_add_permission(self,request):return staff(request.user)

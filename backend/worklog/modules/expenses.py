@@ -44,6 +44,10 @@ def post_expense(worklog_id, user):
     if worklog.actual_day > timezone.localdate():
         raise ValidationError("Дата работы не может быть будущей.")
     selected = set(worklog.samples.values_list("pk", flat=True))
+    if request.estimate and (
+        request.estimate["members"] != sorted(selected) or request.estimate["task"] != worklog.task_id
+    ):
+        raise ValidationError("Изменились задача или состав проб. Заново сверьте и сохраните факт.")
     if selected:
         allowed = set(worklog.task.samples.filter(projects__pk=worklog.task.project_id).values_list("pk", flat=True)) if worklog.task_id else set()
         if not selected.issubset(allowed):

@@ -12,6 +12,7 @@ from django.utils.html import format_html, format_html_join
 from lab.models import WorkLog, Task, Sample, Movement, WorkExpenseLine, WorkExpenseRequest, lead
 from lab.worklog6 import lock_pending, post_expense, record
 from lab.worklog6_permissions import active, trainee, can_post, can_edit_pending
+from worklog.consumables import COUNT_UNITS
 
 
 class WorkForm(forms.ModelForm):
@@ -85,6 +86,7 @@ class ExpenseInline(admin.TabularInline):
 PAGE = """
 {% extends "admin/base_site.html" %}
 {% block content %}<h1>{{ title }}</h1>
+{% if calculated %}<p><a href="/worklog?expense={{ work.pk }}">Расходники · рассчитать, сверить факт и подтвердить списание</a></p>{% endif %}
 <p>Журнал №{{ work.pk }}: {{ work.operation }}. Дата: {{ work.actual_day }}. Автор: {{ work.actor }}.</p>
 <p>Состояние: {{ state }}{% if posting.posted_by %}; провёл {{ posting.posted_by }}, {{ posting.posted_at }}{% endif %}</p>
 <p>Количество вводится в единице учёта выбранного продукта. Резерв списывается только по задаче этой записи.</p>
@@ -92,7 +94,7 @@ PAGE = """
 {% if editable %}<form method="post">{% csrf_token %}
 <input type="hidden" name="action" value="save">{{ formset.management_form }}{{ formset.non_form_errors }}
 {% for form in formset %}<fieldset>{{ form.as_p }}</fieldset>{% endfor %}
-<input type="submit" value="{% if automatic %}Сохранить и списать{% else %}Сохранить на подтверждение{% endif %}" class="default">
+<input type="submit" value="Сохранить на подтверждение" class="default">
 </form>{% else %}<table><tr><th>Продукт</th><th>Количество</th><th>Ед. учёта</th><th>Источник</th></tr>
 {% for line in lines %}<tr><td>{{ line.lot }}</td><td>{{ line.qty }}</td><td>{{ line.lot.unit }}</td><td>{{ line.get_mode_display }}</td></tr>{% endfor %}</table>{% endif %}
 {% if approvable %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="approve">
@@ -109,6 +111,9 @@ def expense_view(self, request, object_id):
     if not active(request.user):
         raise PermissionDenied
     work = get_object_or_404(WorkLog, pk=object_id)
+    if not can_post(request.user) and not can_edit_pending(request.user, work):
+        raise PermissionDenied
+    calculated = uses_counts(work) or bool(getattr(getattr(work, "expense_request", None), "estimate", None))
     FormSet = inlineformset_factory(WorkLog, WorkExpenseLine, form=ExpenseLineForm, formset=ExpenseSet,
         fields=("lot", "qty", "mode"), extra=1, can_delete=True)
     formset = FormSet(request.POST if request.method == "POST" and request.POST.get("action") == "save" else None,
@@ -118,6 +123,8 @@ def expense_view(self, request, object_id):
         if request.method == "POST":
             action = request.POST.get("action")
             if action == "approve":
+                if calculated:
+                    return redirect(f"/worklog?expense={work.pk}")
                 created = post_expense(work.pk, request.user)
                 self.message_user(request, "Расход проведён." if created else "Расход уже был проведён.", messages.SUCCESS)
                 return redirect(request.path)
@@ -125,14 +132,14 @@ def expense_view(self, request, object_id):
                 raise PermissionDenied
             if formset.is_valid():
                 with transaction.atomic():
-                    lock_pending(work.pk)
+                    _, pending = lock_pending(work.pk)
+                    if pending.estimate:
+                        raise ValidationError("Факт уже сохранён. Откройте расчёт расходников в журнале.")
                     before = list(work.expense_lines.order_by("pk").values("id", "lot_id", "qty", "mode"))
                     formset.save()
                     record(request.user, work, {"действие": "Сохранение строк расхода", "автор_работы": work.actor_id,
                         "было": before, "стало": list(work.expense_lines.order_by("pk").values("id", "lot_id", "qty", "mode"))})
-                    if work.expense_lines.exists() and can_post(request.user):
-                        post_expense(work.pk, request.user)
-                self.message_user(request, "Расход сохранён и проведён." if can_post(request.user) and work.expense_lines.exists() else "Строки сохранены; остаток не изменён.", messages.SUCCESS)
+                self.message_user(request, "Строки сохранены. Остаток не изменён.", messages.SUCCESS)
                 return redirect(request.path)
     except (ValidationError, IntegrityError) as exc:
         errors = exc.messages if isinstance(exc, ValidationError) else ["Конфликт сохранения. Ничего не проведено. Обновите страницу."]
@@ -140,20 +147,36 @@ def expense_view(self, request, object_id):
     posted = posting is not None and posting.status == "posted"
     context = {**self.admin_site.each_context(request), "opts": WorkLog._meta,
         "title": "Расход по записи журнала", "work": work, "posting": posting,
-        "state": posting.get_status_display() if posting else "Расход не указан",
-        "editable": not posted and can_edit_pending(request.user, work),
-        "automatic": can_post(request.user), "approvable": not posted and can_post(request.user) and work.expense_lines.exists(),
+        "state": expense_state(posting) if posting else "Расход не указан",
+        "editable": not posted and not (posting and posting.estimate) and can_edit_pending(request.user, work),
+        "calculated": calculated,
+        "approvable": not calculated and not posted and can_post(request.user) and work.expense_lines.exists(),
         "formset": formset, "lines": work.expense_lines.select_related("lot").all(), "errors": errors,
         "journal_url": reverse("admin:lab_worklog_change", args=[work.pk]),
         "queue_url": reverse("admin:lab_workexpenserequest_changelist")}
     return HttpResponse(engines["django"].from_string(PAGE).render(context, request))
 
 
+def uses_counts(work):
+    return work.expense_lines.filter(lot__unit__in=COUNT_UNITS).exists() or (
+        work.task_id and work.task.material_plans.filter(active=True, unit_snapshot__in=COUNT_UNITS).exists()
+    )
+
+
+def expense_state(posting):
+    if posting.estimate and not posting.estimate.get("has_lines", True):
+        return "Без расхода"
+    return posting.get_status_display()
+
+
 class RequestAdmin(admin.ModelAdmin):
-    list_display = ("id", "worklog", "status", "posted_by", "posted_at", "open_expense")
+    list_display = ("id", "worklog", "display_state", "posted_by", "posted_at", "open_expense")
     list_filter = ("status",)
     readonly_fields = ("worklog", "status", "posted_by", "posted_at", "created_at", "open_expense")
     fields = readonly_fields
+    @admin.display(description="Состояние", ordering="status")
+    def display_state(self, obj):
+        return expense_state(obj)
     def has_module_permission(self, request):
         return active(request.user)
     def has_view_permission(self, request, obj=None):
@@ -183,17 +206,18 @@ def install(site):
     ma.readonly_fields = tuple(ma.readonly_fields) + ("expense_link",)
     def link(self, obj):
         if obj is None or not obj.pk:
-            return "При сохранении расход спишется автоматически при наличии разрешения; иначе потребуется подтверждение. Для стажёра подтверждение обязательно."
+            return ("Для расчёта расходников сохраните работу без строк и откройте «Расходники» в журнале. "
+                    "Ручной расход без штучных позиций и их плана при наличии разрешения спишется сразу.")
         return format_html('<a href="{}">Строки расхода / подтверждение</a>', reverse("admin:lab_worklog_expense", args=[obj.pk]))
     link.short_description = "Расход"
     ma.expense_link = MethodType(link, ma)
     def related(self, request, form, formsets, change):
         old_related(request, form, formsets, change)
         work = form.instance
-        if work.expense_lines.exists():
+        if not change and work.expense_lines.exists():
             record(request.user, work, {"действие": "Строки расхода при сохранении работы",
                 "строки": list(work.expense_lines.order_by("pk").values("id", "lot_id", "qty", "mode"))})
-            if can_post(request.user):
+            if not uses_counts(work) and can_post(request.user):
                 post_expense(work.pk, request.user)
     def task_samples(self, request):
         if not active(request.user):
@@ -228,7 +252,7 @@ def install(site):
     ma.get_form = MethodType(get_form, ma)
     def state(self, obj):
         try:
-            return obj.expense_request.get_status_display()
+            return expense_state(obj.expense_request)
         except WorkExpenseRequest.DoesNotExist:
             return "Расход не указан"
     state.short_description = "Расход"

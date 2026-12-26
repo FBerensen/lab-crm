@@ -6,7 +6,6 @@
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="busy" role="status">Обновляем расходы…</p>
-    <p v-else-if="notice" role="status">{{ notice }}</p>
 
     <template v-if="data">
       <p v-if="!data.approver">Здесь видны планы ваших задач и ваши записи журнала.</p>
@@ -20,6 +19,7 @@
           <div class="amount">
             <strong>{{ quantity(plan.quantity) }} {{ plan.unit }}</strong>
             <small>{{ scope(plan.samples) }}</small>
+            <small v-if="['шт', 'упак'].includes(plan.unit)">{{ plan.distribution }}</small>
           </div>
         </li>
       </ul>
@@ -31,7 +31,7 @@
       <article v-for="entry in data.entries.rows" :key="entry.id">
         <header>
           <strong>№{{ entry.id }} · {{ entry.operation }}</strong>
-          <span class="badge" :class="entry.status">{{ entry.status === 'posted' ? 'Проведено' : 'Ждёт подтверждения' }}</span>
+          <span class="badge" :class="entry.status">{{ statuses[entry.status] }}</span>
         </header>
         <small>
           {{ formatTime(entry.day) }} · {{ entry.actor }} · {{ scope(entry.samples) }}
@@ -55,23 +55,22 @@
           </li>
         </ul>
         <small v-if="entry.posted_by">Провёл {{ entry.posted_by }} · {{ formatTime(entry.posted_at) }}</small>
-        <template v-else-if="entry.revision">
-          <div v-if="confirming === entry.id" class="confirm">
-            <p>Провести все строки заявки №{{ entry.id }}? Остатки на складе уменьшатся сразу.</p>
-            <button type="button" class="primary" :disabled="busy" @click="approve(entry)">Подтвердить списание</button>
-            <button type="button" :disabled="busy" @click="confirming = null">Отмена</button>
-          </div>
-          <button v-else type="button" :disabled="busy || !!error" @click="confirming = entry.id">Провести расход</button>
-        </template>
+        <button type="button" :class="{ primary: entry.status === 'draft' }"
+                :disabled="busy" @click="selected = entry.id">
+          {{ entry.status === 'draft' ? 'Рассчитать расходники' : 'Расчёт и факт' }}
+        </button>
       </article>
       <StatsPager :result="data.entries" :busy="busy" @change="load($event)" />
     </template>
+    <ConsumablesDialog v-if="selected" :work-id="selected" @close="selected = null" @changed="load()" />
   </section>
 </template>
 
 <script setup>
 import { computed, ref, shallowRef, watch } from 'vue'
-import { fetchApi, postApi } from '../../services/api'
+import { fetchApi } from '../../services/api'
+import ConsumablesDialog from '../worklog/ConsumablesDialog.vue'
+import { quantity } from '../worklog/consumables'
 import { formatTime } from '../natcenter/stages'
 import StatsPager from '../natcenter/StatsPager.vue'
 
@@ -79,19 +78,16 @@ const props = defineProps({ sampleId: { type: Number, required: true } })
 const endpoint = computed(() => '/api/passports/sample/' + props.sampleId + '/expenses/')
 const data = shallowRef(null)
 const busy = ref(false)
-const confirming = ref(null)
+const selected = ref(null)
+const statuses = { posted: 'Проведено', draft: 'Есть план', empty: 'Без расхода', pending: 'Ждёт подтверждения' }
 const error = ref('')
-const notice = ref('')
 let sequence = 0
 
 const scope = count => count === 1 ? 'Только эта проба' : 'Проб в группе · ' + count
-const quantity = value => String(value).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace('.', ',')
 
-async function load(page = data.value?.entries.page || 1, plans = data.value?.plans.page || 1, message = '') {
+async function load(page = data.value?.entries.page || 1, plans = data.value?.plans.page || 1) {
   const request = ++sequence
   busy.value = true
-  confirming.value = null
-  notice.value = message
   error.value = ''
   try {
     const result = await fetchApi(endpoint.value + '?page=' + page + '&plans=' + plans, { silent: true })
@@ -106,27 +102,8 @@ async function load(page = data.value?.entries.page || 1, plans = data.value?.pl
   }
 }
 
-async function approve(entry) {
-  if (busy.value || entry.id !== confirming.value) return
-  const request = ++sequence
-  busy.value = true
-  notice.value = ''
-  try {
-    const result = await postApi(endpoint.value, { worklog: entry.id, revision: entry.revision })
-    if (request === sequence) {
-      await load(data.value.entries.page, data.value.plans.page,
-        result.created ? 'Расход проведён.' : 'Расход уже был проведён. Повторного списания нет.')
-    }
-  } catch (e) {
-    if (request === sequence) {
-      error.value = e.message
-      confirming.value = null
-      busy.value = false
-    }
-  }
-}
-
 watch(() => props.sampleId, () => {
+  selected.value = null
   data.value = null
   load()
 }, { immediate: true })
@@ -134,7 +111,7 @@ watch(() => props.sampleId, () => {
 
 <style scoped>
 .expenses { container-type: inline-size; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-.top, header, .confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.top, header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .top, header { justify-content: space-between; }
 h3 { font-size: 16px; margin: 20px 0 8px; }
 .top h3 { margin: 0; }
@@ -152,7 +129,7 @@ li { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, minmax(95px,
 li + li, article li { border-top: 1px solid #dfe7ef; }
 .amount { text-align: right; font-variant-numeric: tabular-nums; }
 .amount small { margin: 0; }
-.confirm p { width: 100%; color: #874208; }
+.draft, .empty { color: #224d81; background: #e6f0fc; }
 button { font: inherit; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 9px 12px; }
 button:not(.primary) { background: white; border: 1px solid #bacbd4; color: #08695e; }
 button:not(.primary):enabled:hover { background: #edf6f6; border-color: #31867c; }

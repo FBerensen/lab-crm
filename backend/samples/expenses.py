@@ -6,7 +6,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.core.signing import Signer
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Count, F, Prefetch, Q
 from django.http import JsonResponse
 from django.urls import path
 from django.utils import timezone
@@ -18,6 +18,7 @@ from lab.models import Sample, Task, TaskMaterialPlan, WorkExpenseLine, WorkLog
 from lab.sample_projects8a import graph_lock
 from lab.worklog6 import post_expense
 from lab.worklog6_permissions import can_post
+from worklog.consumables import with_expenses
 
 
 def _page(queryset, number, serialize):
@@ -47,6 +48,7 @@ def _plans(sample_id, user, approver, number):
             "samples": plan.size + int(bool(plan.task.sample_id and not plan.includes_original)),
             "owner": plan.task.owner.username, "lot": plan.lot.name, "code": plan.lot.code,
             "quantity": plan.planned_qty, "unit": plan.unit_snapshot,
+            "distribution": plan.get_distribution_display(),
         } for plan in rows]
 
     return _page(plans, number, serialize)
@@ -56,10 +58,7 @@ def _journals(sample_id):
     # Связи с задачей недостаточно. Расход должен относиться к работе с этой пробой.
     lines = WorkExpenseLine.objects.select_related("lot", "stock_movement").order_by("pk")
     return (
-        WorkLog.objects.filter(
-            Exists(WorkExpenseLine.objects.filter(worklog_id=OuterRef("pk"))),
-            samples__pk=sample_id, expense_request__isnull=False,
-        )
+        with_expenses(WorkLog.objects.filter(samples__pk=sample_id))
         .select_related("actor", "task", "expense_request__posted_by")
         .prefetch_related(Prefetch("expense_lines", queryset=lines, to_attr="lines"))
         .order_by("-actual_day", "-pk")
@@ -85,18 +84,21 @@ def _entries(rows, sample_id, user, approver):
     result = []
     for work in rows:
         posting = getattr(work, "expense_request", None)
-        if not posting or sample_id not in members[work.pk]:
+        if sample_id not in members[work.pk]:
             continue
+        estimate = posting.estimate if posting else None
+        status = posting.status if posting and work.lines else ("empty" if estimate else "draft")
         row = {
             "id": work.pk, "day": work.actual_day, "operation": work.operation, "actor": work.actor.username,
             "task_id": work.task_id, "task": work.task.title if work.task_id else "",
             "samples": len(members[work.pk]), "correction_of": work.correction_of_id,
-            "status": posting.status, "posted_by": posting.posted_by.username if posting.posted_by_id else "",
-            "posted_at": timezone.localtime(posting.posted_at) if posting.posted_at else None,
+            "status": status, "estimated": bool(estimate),
+            "posted_by": posting.posted_by.username if posting and posting.posted_by_id else "",
+            "posted_at": timezone.localtime(posting.posted_at) if posting and posting.posted_at else None,
             "lines": [_line(line) for line in work.lines],
         }
-        if approver and posting.status == "pending" and work.lines:
-            payload = [user.pk, sample_id, posting.pk, members[work.pk], row]
+        if approver and status == "pending":
+            payload = [user.pk, sample_id, posting.pk, members[work.pk], row, estimate]
             row["revision"] = Signer(salt="passport.expenses").signature(json.dumps(payload, default=str))
         result.append(row)
     return result
@@ -120,7 +122,7 @@ def _approve(sample_id, user, body):
     row = entries[0]
     if row["status"] == "posted":
         return JsonResponse({"created": False})
-    if not constant_time_compare(row["revision"], revision):
+    if not constant_time_compare(row.get("revision", ""), revision):
         return JsonResponse({"error": "Состав заявки изменился. Обновите список и проверьте расход."}, status=409)
     return JsonResponse({"created": post_expense(pk, user)})
 

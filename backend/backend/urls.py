@@ -6,6 +6,7 @@ from django.urls import include, path
 from api import views as api_views
 from api.access import LabLoginView
 from users.registration import register
+from worklog.consumables import consumables
 
 ADMIN_URL = os.getenv("DJANGO_ADMIN_URL", "admin/").lstrip("/")
 if not ADMIN_URL.endswith("/"):
@@ -17,6 +18,7 @@ urlpatterns = [
     path("api/login/", LabLoginView.as_view(), name="lab_login"),
     path("api/logout/", LogoutView.as_view(next_page="/"), name="lab_logout"),
     path("api/passports/", include("samples.urls")),
+    path("api/worklog/<int:work_id>/consumables/", consumables, name="work_consumables"),
     path("api/", include("api.urls")),
     path("", lambda request: redirect(f"/{ADMIN_URL}")),
     path(ADMIN_URL, admin.site.urls),
