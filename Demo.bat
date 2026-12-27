@@ -31,7 +31,10 @@ set "DEMO_PY=runtime\python.exe"
 if not exist "frontend\dist\index.html" goto unpack
 if not exist "backend\manage.py" goto unpack
 if /I "%~1"=="--check" goto check
-"%DEMO_PY%" -I -B -X utf8 demo\launch.py
+if /I "%~1"=="--check-wifi" goto checkwifi
+set "DEMO_MODE="
+if /I "%~1"=="--wifi" set "DEMO_MODE=--wifi"
+"%DEMO_PY%" -I -B -X utf8 demo\launch.py %DEMO_MODE%
 if errorlevel 1 goto failed
 exit /b 0
 
@@ -39,9 +42,13 @@ exit /b 0
 "%DEMO_PY%" -I -B -X utf8 demo\launch.py --check
 exit /b %errorlevel%
 
+:checkwifi
+"%DEMO_PY%" -I -B -X utf8 demo\launch.py --check-wifi
+exit /b %errorlevel%
+
 :unpack
 echo Нажмите правой кнопкой на ZIP, выберите «Извлечь все» и запустите Demo.bat в извлечённой папке.
 :failed
 echo Запуск не удался. Проверьте сообщение выше и откройте README.
-if /I not "%~1"=="--check" pause
+if /I not "%~1"=="--check" if /I not "%~1"=="--check-wifi" pause
 exit /b 1

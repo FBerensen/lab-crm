@@ -82,6 +82,9 @@ jobs:
       - name: Test the portable Windows launcher
         shell: cmd
         run: call build\windows-demo\Demo.bat --check
+      - name: Test Wi-Fi demo and read-only phone on loopback
+        shell: cmd
+        run: call build\windows-demo\Demo-WiFi.bat --check
       - uses: actions/upload-artifact@v7
         with:
           name: LabCRM-Windows-x64

@@ -64,6 +64,8 @@ def session(request):
     if staff:
         data["admin_url"] = reverse("admin:index")
         data["microplants_origin"] = settings.CRM_PUBLIC_URL
+        data["demo"] = getattr(settings, "LAB_DEMO", False)
+        data["demo_wifi"] = getattr(settings, "LAB_DEMO_WIFI", False)
         data["natcenter_supervisor"] = lead(request.user)
         if data["natcenter_supervisor"]:
             data["reports_unread"] = request.user.natcenter_inbox.filter(

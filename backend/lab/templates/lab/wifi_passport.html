@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#102f3c">
+  <title>{{ card.code }} · LabCRM</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #edf4f5; color: #142f3e; font: 16px/1.45 system-ui, sans-serif }
+    header { background: #102f3c; color: white; padding: 14px 0 74px }
+    header div, main { width: min(94%, 520px); margin: auto }
+    header div, .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap }
+    header strong { font-size: 19px; letter-spacing: -.5px }
+    header span { color: #a7e9dd; font-size: 13px }
+    main { margin-top: -58px; padding-bottom: 32px; overflow-wrap: anywhere }
+    section { border-radius: 20px; padding: clamp(16px,5vw,25px); background: white; margin-bottom: 12px; box-shadow: 0 2px 6px #14334209 }
+    .hero { border-top: 4px solid #68d4b8 }
+    h1 { font-size: 31px; letter-spacing: -1px; line-height: 1.15; margin: 10px 0 6px }
+    h2 { font-size: 19px; margin: 4px 0 0 }
+    .sub { font-size: 17px; font-weight: 550; margin-bottom: 14px }
+    .state { background: #e0f6ee; color: #096553; border-radius: 20px; font-size: 12px; font-weight: 650; padding: 5px 11px }
+    .tag { color: #136c64; text-transform: uppercase; font-weight: 750; font-size: 11px; letter-spacing: 1.2px }
+    .serial { font: 600 14px ui-monospace, monospace; letter-spacing: .4px; background: #edf4f5; padding: 8px 11px; border-radius: 8px; margin-bottom: 12px }
+    dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; margin: 15px 0 0; padding-top: 14px; border-top: 1px solid #e1eaec }
+    dt, footer { font-size: 13px; color: #537182 }
+    dd { margin: 4px 0 0; font-size: 15px; font-weight: 600 }
+    .wide { grid-column: 1 / -1 }
+    .note { white-space: pre-line; font-weight: 450 }
+    .batch { background: #dcf4ea }
+    .batch dl { border-color: #beded3 }
+    footer { padding: 5px 10px; text-align: center }
+    a { color: #0a6b60; font-weight: 650; text-underline-offset: 3px; display: block; padding: 12px }
+    @media (prefers-reduced-motion: no-preference) { main { animation: enter .2s ease-out } @keyframes enter { from { opacity: .4; transform: translateY(5px) } } }
+  </style>
+</head>
+<body>
+  <header><div><strong>LabCRM</strong><span>Wi-Fi · Только просмотр</span></div></header>
+  <main>
+    <section class="hero">
+      <div class="line"><span class="tag">Паспорт образца</span><span class="state">{{ card.get_status_display }}</span></div>
+      <h1>{{ card.code }}</h1>
+      <div class="sub">{{ card.crop }}{% if card.variety %} · {{ card.variety }}{% endif %}</div>
+      {% if serial %}<div class="serial">Этикетка {{ serial }}</div>{% endif %}
+      <dl>
+        <div><dt>Ответственный</dt><dd>{{ owner }}</dd></div>
+        <div><dt>Количество</dt><dd>{{ card.quantity }} шт.</dd></div>
+        <div class="wide"><dt>Место хранения</dt><dd>{{ card.location|default:"Не указано" }}</dd></div>
+      </dl>
+    </section>
+    <section class="batch">
+      <div class="tag">Партия среды</div>
+      {% if card.batch %}
+        <h2>{{ card.batch.code }} · {{ card.batch.title }}</h2>
+        <dl>
+          <div><dt>Кто приготовил</dt><dd>{{ maker }}</dd></div>
+          <div><dt>Дата приготовления</dt><dd>{{ card.batch.date|date:"d.m.Y" }}</dd></div>
+        </dl>
+      {% else %}<h2>Не указана</h2>{% endif %}
+    </section>
+    <section>
+      <h2>Сведения об образце</h2>
+      <dl>
+        <div><dt>№ в каталоге</dt><dd>{{ card.catalogue|default:"—" }}</dd></div>
+        <div><dt>Дата регистрации</dt><dd>{{ card.date|date:"d.m.Y" }}</dd></div>
+        {% if card.origin %}<div><dt>Происхождение</dt><dd>{{ card.origin }}</dd></div>{% endif %}
+        {% if card.parent %}<div><dt>Исходный образец</dt><dd>{{ card.parent.code }}</dd></div>{% endif %}
+        {% if card.note %}<div class="wide"><dt>Примечание</dt><dd class="note">{{ card.note }}</dd></div>{% endif %}
+      </dl>
+    </section>
+    <footer>Демоверсия · Ссылка доступна до закрытия программы на компьютере.<a href="">Обновить карточку</a></footer>
+  </main>
+</body>
+</html>

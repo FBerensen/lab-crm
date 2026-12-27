@@ -50,7 +50,9 @@ def bundle(destination, archive):
     shutil.copytree(ROOT / "frontend/dist", destination / "frontend/dist")
     (destination / "demo").mkdir()
     shutil.copyfile(ROOT / "demo/launch.py", destination / "demo/launch.py")
-    for filename, target in [("Demo.bat", "Demo.bat"), ("demo/README.txt", "README.txt")]:
+    for filename, target in [
+        ("Demo.bat", "Demo.bat"), ("Demo-WiFi.bat", "Demo-WiFi.bat"), ("demo/README.txt", "README.txt"),
+    ]:
         text = (ROOT / filename).read_text(encoding="utf-8")
         (destination / target).write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
 

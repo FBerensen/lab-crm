@@ -1,4 +1,5 @@
 """Закрытый интерфейс МКР. UUID в QR определяет карточку, но не даёт прав доступа."""
+import re
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
@@ -13,7 +14,7 @@ from django.utils import timezone
 from api.access import staff_api
 from lab.models import lead
 from worklog.lot_search import lot_match
-from .models import PlantBatch, PlantCard, PlantCost
+from .models import PlantBatch, PlantCard, PlantCost, PlantLabel
 from .mutations import (
     Conflict, create_batch, create_card, create_cost, display, free_movements, key, perform, update_card,
 )
@@ -202,6 +203,12 @@ def cards(request, body=None):
     q = key(_query(request))
     if q:
         clause = Q(search_text__contains=q)
+        # По напечатанному номеру восстанавливаем паспорт и при повреждённом QR.
+        match = re.fullmatch(r"l([0-9]{6,19})-[0-9a-f]{6}", q)
+        if match and 0 < int(match[1]) < 2**63:
+            label = PlantLabel.objects.select_related("run").filter(pk=int(match[1])).first()
+            if label and label.serial.casefold() == q:
+                clause |= Q(pk=label.run.card_id)
         try:
             clause |= Q(token=UUID(q))
         except ValueError:
@@ -223,7 +230,7 @@ def cards(request, body=None):
     ), request)
     amounts = _cost_totals("card_id", page)
     return _results(page, [
-        {**_ref(c), "catalogue": c.catalogue, "crop": c.crop, "variety": c.variety, "date": c.date,
+        {**_ref(c), "revision": c.revision, "catalogue": c.catalogue, "crop": c.crop, "variety": c.variety, "date": c.date,
          "status": c.status, "status_name": c.get_status_display(), "location": c.location,
          "quantity": c.quantity, "owner": {"name": display(c.owner)}, "cost_total": _money(amounts.get(c.pk)),
          "batch": {"id": c.batch_id, "code": c.batch.code, "prepared_by": {"name": display(c.batch.prepared_by)}}

@@ -21,6 +21,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/assays' },
     ...modules,
+    { path: '/labels/:labelId', name: 'plantlabel', component: () => import('../modules/microplants/ScanLabel.vue'), meta: { title: 'Этикетка МКР' } },
     { path: '/microplants/:token', name: 'microplant', component: () => import('../modules/microplants/MicroplantsView.vue'), meta: { title: 'Паспорт МКР' } },
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ],

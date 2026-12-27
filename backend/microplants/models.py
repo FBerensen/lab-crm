@@ -57,6 +57,39 @@ class PlantCard(models.Model):
         verbose_name_plural = "Паспорта МКР"
 
 
+class PlantLabelRun(models.Model):
+    """Строка задания. Общий uid и порядок сохраняются при повторе запроса."""
+    uid = models.UUIDField(editable=False)
+    position = models.PositiveSmallIntegerField(default=0)
+    card = models.ForeignKey(PlantCard, on_delete=models.PROTECT, related_name="label_runs")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    revision = models.PositiveIntegerField()
+    count = models.PositiveSmallIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        app_label = "lab"
+        verbose_name = "Выпуск этикеток МКР"
+        constraints = [
+            models.CheckConstraint(condition=Q(count__gte=1, count__lte=50), name="plant_label_run_size"),
+            models.UniqueConstraint(fields=("uid", "position"), name="plant_print_position"),
+            models.UniqueConstraint(fields=("uid", "card"), name="plant_print_card"),
+        ]
+
+
+class PlantLabel(models.Model):
+    run = models.ForeignKey(PlantLabelRun, on_delete=models.PROTECT, related_name="labels")
+    token = models.UUIDField(unique=True, default=uuid4, editable=False)
+
+    @property
+    def serial(self):
+        return f"L{self.pk:06d}-{self.token.hex[:6].upper()}"
+
+    class Meta:
+        app_label = "lab"
+        verbose_name = "Этикетка МКР"
+
+
 def single_target():
     return (Q(card__isnull=False, batch__isnull=True) | Q(card__isnull=True, batch__isnull=False))
 

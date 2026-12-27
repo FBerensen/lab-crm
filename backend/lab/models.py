@@ -1275,4 +1275,4 @@ from users.models import Laboratory, LaboratoryMembership
 from natcenter.report_models import NatCenterMonthlyReport, NatCenterReportDelivery
 from samples.custody_models import SampleCustody
 from samples.record_models import SampleRecord
-from microplants.models import PlantBatch, PlantCard, PlantCost, PlantEvent
+from microplants.models import PlantBatch, PlantCard, PlantCost, PlantEvent, PlantLabel, PlantLabelRun

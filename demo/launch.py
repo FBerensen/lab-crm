@@ -1,23 +1,29 @@
-"""Автономная проверка LabCRM. Запускается только отдельным процессом."""
+"""Автономная проверка LabCRM. Интерфейс сотрудника всегда остаётся на самом ПК."""
+import argparse
+import ipaddress
 import json
 import mimetypes
 import os
 import secrets
+import subprocess
 import sys
 import tempfile
 import threading
 import webbrowser
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, time, timedelta
 from http.cookiejar import CookieJar
 from pathlib import Path
 from socketserver import ThreadingMixIn
-from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler
+from urllib.error import HTTPError
+from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
 from uuid import uuid4
 from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "frontend/dist"
 HOST = "127.0.0.1"
+LAN = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
 def prepare(folder):
@@ -35,6 +41,8 @@ def prepare(folder):
     import django
     from django.conf import settings
 
+    settings.LAB_DEMO = True
+    settings.LAB_DEMO_WIFI = False
     settings.DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": folder / "demo.sqlite3"}}
     settings.MEDIA_ROOT = folder / "media"
     settings.STATIC_ROOT = folder / "static"
@@ -206,6 +214,7 @@ def demo_passports(manager, today):
 
 
 def application(user, entry):
+    from django.conf import settings
     from django.contrib.auth import login
     from django.core.wsgi import get_wsgi_application
     from django.http import HttpResponse
@@ -219,7 +228,7 @@ def application(user, entry):
     @never_cache
     def enter(request):
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-        return redirect("/natcenter?tab=stats")
+        return redirect("/microplants" if settings.LAB_DEMO_WIFI else "/natcenter?tab=stats")
 
     page = (DIST / "index.html").read_text(encoding="utf-8").replace('<div id="app">', (
         '<div style="background:#fff0c7;color:#583509;text-align:center;padding:9px;font-size:14px">'
@@ -232,6 +241,7 @@ def application(user, entry):
     urlpatterns.insert(1, path("assets/<path:path>", serve, {"document_root": DIST / "assets"}))
     urlpatterns.insert(2, path("", lambda request: HttpResponse(page)))
     urlpatterns.append(path("microplants/<uuid:token>", lambda request, token: HttpResponse(page)))
+    urlpatterns.append(path("labels/<uuid:token>", lambda request, token: HttpResponse(page)))
     urlpatterns.append(re_path(r"^[\w-]+/?$", lambda request: HttpResponse(page)))
     return get_wsgi_application()
 
@@ -251,7 +261,159 @@ class LocalHandler(WSGIRequestHandler):
         pass
 
 
-def check(base, entry):
+def windows_interfaces():
+    """Адреса активных физических адаптеров Windows. Подключение к интернету не требуется."""
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    script = """
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$choices = @()
+try {
+    $adapters = Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' }
+    $addresses = Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred
+    $choices = @($addresses | Where-Object { $adapters.InterfaceIndex -contains $_.InterfaceIndex } |
+        Select-Object InterfaceAlias,IPAddress,PrefixLength)
+} catch { $choices = @() }
+if (-not $choices.Count) {
+    # Built-in .NET fallback when the NetAdapter module is unavailable.
+    $choices = @(foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($nic.OperationalStatus -ne 'Up' -or $nic.NetworkInterfaceType -notin 'Ethernet','Wireless80211') { continue }
+        foreach ($ip in $nic.GetIPProperties().UnicastAddresses) {
+            if ($ip.Address.AddressFamily -eq 'InterNetwork' -and $ip.IPv4Mask) {
+                [PSCustomObject]@{InterfaceAlias=$nic.Name; IPAddress=$ip.Address.ToString(); PrefixLength=$ip.IPv4Mask.ToString()}
+            }
+        }
+    })
+}
+ConvertTo-Json -Compress -InputObject $choices
+"""
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=16, check=True,
+        )
+        choices = json.loads(result.stdout)
+        if not isinstance(choices, list):
+            raise ValueError
+        return choices
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise SystemExit("Не удалось получить сетевые адреса Windows. Проверьте подключение и доступность "
+                         "PowerShell. Для работы только на ПК запустите Demo.bat.") from exc
+
+
+def lan_options(adapters):
+    choices = {}
+    for row in adapters:
+        try:
+            interface = ipaddress.IPv4Interface((row["IPAddress"], row["PrefixLength"]))
+        except (KeyError, ValueError, TypeError):
+            continue
+        if interface.network.prefixlen > 30 or not any(interface.network.subnet_of(net) for net in LAN):
+            continue
+        if interface.ip in (interface.network.network_address, interface.network.broadcast_address):
+            continue
+        name = "".join(c for c in str(row.get("InterfaceAlias", "")) if c.isprintable())
+        choices[interface] = name
+    return list(choices.items())
+
+
+def choose_lan():
+    choices = lan_options(windows_interfaces())
+    if not choices:
+        raise SystemExit("Не найден частный IPv4-адрес. Подключите ПК к домашней или лабораторной сети "
+                         "и снова запустите Demo-WiFi.bat.")
+    if len(choices) > 1:
+        print("Выберите сеть, к которой подключён телефон.")
+        for index, (address, name) in enumerate(choices, start=1):
+            print(f"  {index}. {name}  ·  {address.ip}")
+        while True:
+            try:
+                number = int(input("Введите номер сети и нажмите Enter → "))
+            except ValueError:
+                continue
+            except EOFError:
+                raise SystemExit("Необходимо выбрать сеть для телефона.") from None
+            if 1 <= number <= len(choices):
+                return choices[number - 1][0]
+    return choices[0][0]
+
+
+class PhoneServer(LocalServer):
+    allow_reuse_address = False
+
+    def verify_request(self, request, client_address):
+        request.settimeout(8)
+        return ipaddress.IPv4Address(client_address[0]) in self.subnet
+
+
+@contextmanager
+def serving(server):
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        server.shutdown()
+        thread.join()
+
+
+@contextmanager
+def share_demo(interface):
+    from django.conf import settings
+    from microplants import phone
+
+    # Не передаём запросы с телефона основному приложению даже при несуществующем адресе.
+    def read_only(environ, start_response):
+        if environ.get("HTTP_HOST") != authority or environ["REQUEST_METHOD"] != "GET":
+            start_response("403 Forbidden", [("Content-Length", "0")])
+            return [b""]
+        return phone.application(environ, start_response)
+
+    address = str(interface.ip)
+    try:
+        server = make_server(address, 0, read_only, server_class=PhoneServer, handler_class=LocalHandler)
+    except OSError as exc:
+        raise SystemExit("Не удалось открыть адрес для телефона. Проверьте подключение к сети "
+                         "и перезапустите Demo-WiFi.bat.") from exc
+    with server:
+        server.subnet = interface.network
+        authority = f"{address}:{server.server_port}"
+        if address not in settings.ALLOWED_HOSTS:
+            settings.ALLOWED_HOSTS.append(address)
+        settings.CRM_PUBLIC_URL = "http://" + authority
+        settings.LAB_DEMO_WIFI = True
+        with serving(server):
+            yield settings.CRM_PUBLIC_URL
+
+
+def check_phone(origin, entry, card, labels):
+    # Отдельный клиент без cookies и прав сотрудника.
+    client = build_opener(ProxyHandler({}))
+    link = origin + "/microplants/" + card["token"]
+    with client.open(link, timeout=10) as response:
+        assert card["code"] in response.read().decode()
+        assert not response.headers.get("Set-Cookie")
+    for label in labels:
+        with client.open(origin + "/labels/" + label["token"], timeout=10) as response:
+            html = response.read().decode()
+            assert card["code"] in html and label["serial"] in html
+            assert not response.headers.get("Set-Cookie")
+    for request in (
+        Request(origin + "/"), Request(origin + "/" + entry), Request(origin + "/api/session/"),
+        Request(origin + "/admin/"), Request(origin + "/api/microplants/"),
+        Request(origin + "/microplants/" + str(uuid4())), Request(link, headers={"Host": "invalid.local"}),
+        Request(link, headers={"Host": HOST}), Request(link, method="POST"),
+    ):
+        try:
+            with client.open(request, timeout=10):
+                raise AssertionError("Unexpected access to desktop CRM via phone listener")
+        except HTTPError as exc:
+            with exc:
+                assert exc.code in (403, 404, 405), exc.code
+    print("OK: read-only phone card, separate ports, restricted host and desktop access.")
+
+
+def check(base, entry, phone_origin=""):
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
 
     def get(url):
@@ -270,9 +432,29 @@ def check(base, entry):
     plants = json.loads(get("api/microplants/"))
     assert plants["total"] == 6
     token = plants["rows"][0]["token"]
-    assert json.loads(get(f"api/microplants/{token}/"))["batch"]["prepared_by"]["name"]
+    card = json.loads(get(f"api/microplants/{token}/"))
+    assert card["batch"]["prepared_by"]["name"]
     assert b"<svg" in get(f"api/microplants/{token}/qr/")
     assert "Демоверсия" in get(f"microplants/{token}").decode()
+    assert "Демоверсия" in get(f"labels/{token}").decode()
+    assert session["demo"] and session["demo_wifi"] == bool(phone_origin)
+    assert session["microplants_origin"] == phone_origin
+    if phone_origin:
+        assert base.rstrip("/") != phone_origin
+        second = plants["rows"][1]
+        items = [{"token": row["token"], "count": n, "revision": row["revision"]}
+                 for row, n in [(card, 2), (second, 1)]]
+        issue = Request(
+            base + "api/microplants/labels/",
+            data=json.dumps({"uid": str(uuid4()), "items": items}).encode(),
+            headers={"X-CSRFToken": session["csrf_token"], "Content-Type": "application/json"},
+        )
+        with client.open(issue, timeout=10) as result:
+            labels = json.loads(result.read())["labels"]
+        assert [row["card"] for row in labels] == [token, token, second["token"]]
+        assert all(len({str(row[field]) for row in labels}) == 3 for field in ("token", "serial", "modules"))
+        check_phone(phone_origin, entry, card, labels[:2])
+        check_phone(phone_origin, entry, second, labels[2:])
     sample_id = json.loads(get("api/passports/?scope=confirmed"))["rows"][0]["id"]
     sample = f"api/passports/sample/{sample_id}/"
     assert json.loads(get(sample))["batches"][0]["code"] == "DEMO-001"
@@ -293,28 +475,47 @@ def check(base, entry):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Демоверсия LabCRM для Windows")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true")
+    modes.add_argument("--wifi", action="store_true")
+    modes.add_argument("--check-wifi", action="store_true")
+    modes.add_argument("--wifi-loopback", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         raise SystemExit("Не найден интерфейс. Извлеките весь архив и запустите Demo.bat.")
-    check_only = sys.argv[1:] == ["--check"]
+    interface = None
+    if args.wifi:
+        print("Используйте доверенную сеть и вымышленные данные. При запросе Windows разрешите доступ "
+              "только для частных сетей. Не отключайте брандмауэр.", flush=True)
+        interface = choose_lan()
+    elif args.check_wifi or args.wifi_loopback:
+        if args.check_wifi and os.name == "nt":
+            # Проверяем PowerShell на Windows без вывода адресов и сетевого доступа.
+            lan_options(windows_interfaces())
+        # Автопроверки не открывают порт в локальной сети.
+        interface = ipaddress.IPv4Interface(HOST + "/32")
     print("LabCRM · Готовим учебную базу. Подождите несколько секунд…", flush=True)
     with tempfile.TemporaryDirectory(prefix="labcrm-demo-") as folder:
         try:
             user = prepare(Path(folder))
             entry = "preview/" + secrets.token_urlsafe(32) + "/"
-            app = application(user, entry)
-            with make_server(HOST, 0, app, server_class=LocalServer, handler_class=LocalHandler) as server:
-                base = f"http://{HOST}:{server.server_port}/"
-                if check_only:
-                    thread = threading.Thread(target=server.serve_forever, daemon=True)
-                    thread.start()
-                    try:
-                        check(base, entry)
-                    finally:
-                        server.shutdown()
-                        thread.join()
-                else:
+            phone = share_demo(interface) if interface else nullcontext("")
+            with phone as phone_origin:
+                app = application(user, entry)
+                with make_server(HOST, 0, app, server_class=LocalServer, handler_class=LocalHandler) as server:
+                    base = f"http://{HOST}:{server.server_port}/"
+                    if args.check or args.check_wifi:
+                        with serving(server):
+                            check(base, entry, phone_origin)
+                        return
+                    if phone_origin:
+                        print(f"Адрес QR для телефона  ·  {phone_origin}")
+                        print("1. Подключите телефон к той же сети, что и ПК.")
+                        print("2. На ПК откройте МКР-001 и наведите камеру телефона на QR-код.")
+                        print("3. Телефон покажет карточку для чтения. После закрытия окна ссылки перестанут работать.")
                     print("Оставьте это окно открытым. Для остановки нажмите Ctrl+C.")
-                    print("Если браузер не открылся, скопируйте этот адрес в адресную строку.\n" + base + entry, flush=True)
+                    print("Если браузер не открылся на ПК, скопируйте в него этот адрес.\n" + base + entry, flush=True)
                     webbrowser.open(base + entry)
                     server.serve_forever()
         except KeyboardInterrupt:
