@@ -116,7 +116,42 @@ def populate():
         volume.participants.add(*team[:2])
         demo_passports(manager, today)
         demo_microplants(manager, today)
+        demo_bookings(manager)
     return manager
+
+
+def demo_bookings(manager):
+    """Примеры в отдельной временной базе, в том числе одна текущая запись."""
+    from django.contrib.auth.models import User
+    from django.utils import timezone
+    from equipment.models import Instrument, InstrumentBooking
+
+    maria = User.objects.create_user("demo-tech", first_name="Мария", last_name="Тестова", is_staff=True)
+    alexey = User.objects.create_user("demo-lab", first_name="Алексей", last_name="Примеров", is_staff=True)
+    for code, name, kind in [
+        ("CF-1", "Центрифуга №1", Instrument.Kind.CENTRIFUGE),
+        ("ND-1", "Спектрофотометр №1", Instrument.Kind.NANODROP),
+    ]:
+        Instrument.objects.create(code=code, name=name, room="Комната выделения", kind=kind)
+    devices = {item.code: item for item in Instrument.objects.all()}
+    now = timezone.localtime()
+    base = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
+    tomorrow = (base + timedelta(days=1)).replace(hour=10, minute=0)
+    for code, user, start, minutes, purpose in [
+        ("C1000-1", maria, base, 60, "Учебная группа"),
+        ("EPP-1", alexey, base + timedelta(minutes=60), 90, "Проект «Коллекция»"),
+        ("C1000-2", manager, base + timedelta(minutes=120), 60, "Занятие для стажёров"),
+        ("C1000-1", alexey, tomorrow, 60, "Проект «Архив»"),
+        ("GEL-1", alexey, base + timedelta(minutes=30), 60, "Учебная группа"),
+        ("GEL-1", maria, tomorrow, 90, "Занятие для стажёров"),
+        ("CF-1", maria, base + timedelta(minutes=90), 60, "Проект «Коллекция»"),
+        ("ND-1", manager, tomorrow, 30, "Проект «Архив»"),
+        ("NANOFOR-05", alexey, tomorrow + timedelta(hours=2), 90, "Учебная группа"),
+    ]:
+        InstrumentBooking.objects.create(
+            instrument=devices[code], user=user, start_time=start,
+            end_time=start + timedelta(minutes=minutes), purpose=purpose,
+        )
 
 
 def demo_microplants(manager, today):
@@ -228,6 +263,8 @@ def application(user, entry):
     @never_cache
     def enter(request):
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        if request.GET.get("view") == "equipment":
+            return redirect("/equipment")
         return redirect("/microplants" if settings.LAB_DEMO_WIFI else "/natcenter?tab=stats")
 
     page = (DIST / "index.html").read_text(encoding="utf-8").replace('<div id="app">', (
@@ -429,6 +466,11 @@ def check(base, entry, phone_origin=""):
     assert dashboard["progress"]["counts"]["complete"] == 53
     assert len(dashboard["stats"]["rows"]) == 3
     assert json.loads(get("api/natcenter/notifications/"))["unread"] == 1
+    schedule = json.loads(get("api/equipment/?section=pcr"))
+    assert schedule["total"] == 4 and schedule["bookings"][0]["name"] == "Мария Тестова"
+    assert json.loads(get("api/equipment/?section=gels&day=tomorrow"))["total"] >= 1
+    assert json.loads(get("api/equipment/?section=extraction"))["total"] == 2
+    assert json.loads(get("api/equipment/?section=other"))["total"] == 1
     plants = json.loads(get("api/microplants/"))
     assert plants["total"] == 6
     token = plants["rows"][0]["token"]

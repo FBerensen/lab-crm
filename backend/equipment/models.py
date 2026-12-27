@@ -9,6 +9,12 @@ USER = settings.AUTH_USER_MODEL
 
 
 class Instrument(models.Model):
+    class Section(models.TextChoices):
+        PCR = "pcr", "ПЦР"
+        GELS = "gels", "Форезы"
+        EXTRACTION = "extraction", "Выделение"
+        OTHER = "other", "Остальные"
+
     class Kind(models.TextChoices):
         THERMOCYCLER = ("thermocycler", "Амплификатор (ПЦР)")
         ELECTROPHORESIS = ("electrophoresis", "Камера фореза / источник питания")
@@ -32,9 +38,22 @@ class Instrument(models.Model):
     code = models.CharField("Инвентарный / короткий код", max_length=60, unique=True)
     room = models.CharField("Комната / помещение", max_length=80, blank=True)
     kind = models.CharField("Тип прибора", max_length=30, choices=Kind.choices, default=Kind.THERMOCYCLER)
+    booking_section = models.CharField(
+        "Раздел расписания", max_length=16, choices=Section.choices, blank=True, default="",
+        help_text="Оставьте пустым для автоматического выбора по типу прибора.",
+    )
     gradient_axis = models.CharField("Схема градиента", max_length=20, choices=GradientAxis.choices, default=GradientAxis.NONE)
     status = models.CharField("Статус", max_length=20, choices=Status.choices, default=Status.ACTIVE)
     notes = models.TextField("Особенности / настройки", blank=True)
+
+    @property
+    def section(self):
+        return self.booking_section or {
+            self.Kind.THERMOCYCLER: self.Section.PCR,
+            self.Kind.ELECTROPHORESIS: self.Section.GELS,
+            self.Kind.CENTRIFUGE: self.Section.EXTRACTION,
+            self.Kind.NANODROP: self.Section.EXTRACTION,
+        }.get(self.kind, self.Section.OTHER)
 
     def __str__(self):
         room_part = f" ({self.room})" if self.room else ""
@@ -84,7 +103,7 @@ class InstrumentBooking(models.Model):
             ).exclude(pk=self.pk).first()
             if conflict:
                 raise ValidationError(
-                    f"Время пересекается с бронью сотрудника {conflict.user.username} "
+                    f"Время пересекается с бронью сотрудника {conflict.user.get_full_name() or conflict.user.username} "
                     f"({conflict.time_range()})."
                 )
 

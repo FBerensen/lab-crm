@@ -6,9 +6,13 @@ from .models import Instrument, InstrumentBooking
 
 class InstrumentAdmin(CaptureAdmin):
     capture_actor = False
-    list_display = ("name", "code", "kind", "room", "gradient_axis", "status")
+    list_display = ("name", "code", "section_name", "kind", "room", "gradient_axis", "status")
     list_filter = ("kind", "status", "gradient_axis")
     search_fields = ("name", "code", "room")
+
+    @admin.display(description="Раздел расписания")
+    def section_name(self, obj):
+        return Instrument.Section(obj.section).label
 
     def has_add_permission(self, request):
         return lead(request.user)

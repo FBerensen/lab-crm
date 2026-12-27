@@ -1,149 +1,230 @@
 <template>
-  <div>
-    <h1>Запись на приборы</h1>
-    <form class="card" @submit.prevent="createBooking">
-      <h3>Новая запись</h3>
-      <p v-if="timeZone">Часовой пояс лаборатории — {{ timeZone }}</p>
-      <div class="fields">
-        <label>Прибор
-          <select v-model="bookingForm.instrument_id" required>
-            <option disabled :value="null">Выберите прибор</option>
-            <option v-for="inst in instruments" :key="inst.id" :value="inst.id"
-                    :disabled="inst.status !== 'active'">
-              {{ inst.name }} · {{ inst.status === 'active' ? inst.room : inst.status_label }}
-            </option>
-          </select>
-        </label>
-        <label>Начало
-          <input v-model="bookingForm.start_time" type="datetime-local" required />
-        </label>
-        <label>Окончание
-          <input v-model="bookingForm.end_time" type="datetime-local" required />
-        </label>
-        <label>Цель записи
-          <input v-model.trim="bookingForm.purpose" maxlength="240" required />
-        </label>
+  <section class="equipment">
+    <header class="heading">
+      <div>
+        <h1>Запись на приборы</h1>
+        <div v-if="data" class="subtitle"><UiIcon name="clock" /> Время лаборатории · {{ data.time_zone }}</div>
       </div>
-      <button class="primary" type="submit" :disabled="saving || !bookingForm.instrument_id">
-        {{ saving ? 'Сохраняем…' : 'Забронировать' }}
+      <button class="primary" type="button" :disabled="!available.length || loading || (instrument !== '' && !selectedAvailable)" @click="openForm()">
+        <span aria-hidden="true">＋</span> Новая запись
       </button>
-      <span role="status" :class="{ error: failed }">{{ statusMsg }}</span>
-    </form>
+    </header>
 
-    <div class="card">
-      <h3 style="margin-top: 0;">Приборы лаборатории ({{ instruments.length }})</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>Код</th>
-            <th>Прибор</th>
-            <th>Комната</th>
-            <th>Тип</th>
-            <th>Градиент</th>
-            <th>Статус</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="i in instruments" :key="i.id">
-            <td><code>{{ i.code }}</code></td>
-            <td><strong>{{ i.name }}</strong></td>
-            <td>{{ i.room }}</td>
-            <td>{{ i.kind }}</td>
-            <td>{{ i.gradient_label }}</td>
-            <td>{{ i.status_label }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <nav v-if="data" aria-label="Разделы приборов" class="sections-nav">
+      <button v-for="group in data.sections" :key="group.id" type="button" :aria-pressed="section === group.id"
+              @click="chooseSection(group.id)">
+        <UiIcon :name="icons[group.id]" /> {{ group.name }}
+        <span :title="'Приборов в разделе · ' + count(group.id)">{{ count(group.id) }}</span>
+      </button>
+    </nav>
 
-    <div class="card">
-      <h3 style="margin-top: 0;">Текущие и ближайшие записи ({{ bookings.length }})</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>Прибор</th>
-            <th>Сотрудник</th>
-            <th>Начало</th>
-            <th>Окончание</th>
-            <th>Цель / Программа</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="b in bookings" :key="b.id">
-            <td><strong>{{ b.instrument }}</strong></td>
-            <td>{{ b.user }}</td>
-            <td>{{ b.start_time.replace('T', ' ').slice(0, 16) }}</td>
-            <td>{{ b.end_time.replace('T', ' ').slice(0, 16) }}</td>
-            <td>{{ b.purpose }}</td>
-          </tr>
-          <tr v-if="!bookings.length"><td colspan="5" style="color: #64748b;">Записей пока нет</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
+    <section class="card schedule" aria-labelledby="schedule-title" :aria-busy="loading">
+      <div class="schedule-head">
+        <h2 id="schedule-title">Кто записался</h2>
+        <div class="schedule-actions">
+          <label class="show-status">
+            <input v-model="showStatus" type="checkbox" />
+            Показывать статус
+          </label>
+          <button type="button" class="link" :disabled="loading" @click="load(data?.page || 1)">
+            <UiIcon name="timeline" /> Обновить
+          </button>
+        </div>
+      </div>
+      <div v-if="data" class="filters">
+        <div class="days" role="group" aria-label="Период расписания">
+          <button v-for="[value, label] in periods" :key="value" type="button"
+                  :aria-pressed="day === value" @click="chooseDay(value)">{{ label }}</button>
+        </div>
+        <input aria-label="Дата расписания" title="Выбрать дату" type="date" :value="data.day || ''"
+               :class="{ chosen: customDay }" @change="chooseDay($event.target.value)" />
+        <select aria-label="Расписание прибора" :value="instrument" @change="chooseInstrument($event.target.value)">
+          <option value="">Все приборы раздела</option>
+          <option v-for="item in instruments" :key="item.id" :value="item.id">{{ instrumentTitle(item) }}</option>
+        </select>
+      </div>
+      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+      <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      <p v-else-if="loading && !refreshing" class="message" role="status">Загружаем расписание…</p>
+      <template v-else-if="data">
+        <div v-if="!rows.length" class="empty">
+          <UiIcon name="equipment" />
+          <strong v-if="!instruments.length">В разделе пока нет приборов</strong>
+          <strong v-else>{{ day ? 'На этот день записей нет' : 'Текущих и предстоящих записей нет' }}</strong>
+          <span v-if="instrument">Выбран прибор «{{ byId.get(Number(instrument))?.name }}»</span>
+          <button v-if="instrument || day" class="link" type="button" @click="day = ''; chooseSection(section)">Сбросить фильтры</button>
+        </div>
+        <table v-else aria-label="Записи сотрудников" class="agenda" :class="{ compact: !showStatus }">
+          <thead>
+            <tr>
+              <th>Дата и время</th><th>Прибор</th><th>Сотрудник</th><th>Цель записи</th>
+              <th v-if="showStatus" class="status-heading">Статус</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in rows" :key="row.id" :class="{ current: showStatus && row.state === 'active' }">
+              <td class="slot">
+                <strong>{{ row.times }}</strong>
+                <small>{{ row.dates }}</small>
+              </td>
+              <td class="device">
+                <button class="device-name" type="button" :title="'Все записи прибора ' + row.instrument"
+                        @click="chooseInstrument(String(row.instrument_id))">{{ row.instrument }}</button>
+                <small>{{ row.device.room }}<template v-if="row.device.code !== row.instrument"> · {{ row.device.code }}</template></small>
+              </td>
+              <td class="person">
+                <div class="who">
+                  <span class="avatar" aria-hidden="true">{{ initials(row.name) }}</span>
+                  <div><strong>{{ row.name }}</strong><small v-if="row.mine" class="you">Ваша запись</small></div>
+                </div>
+              </td>
+              <td class="purpose">{{ row.purpose }}</td>
+              <td v-if="showStatus" class="status"><span class="badge" :class="row.state">{{ states[row.state] }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <footer>
+          <span role="status">Записей · {{ data.total }}</span>
+          <template v-if="data.pages > 1">
+            <button type="button" class="link" :disabled="loading || data.page === 1" @click="load(data.page - 1)">Назад</button>
+            <span>{{ data.page }} из {{ data.pages }}</span>
+            <button type="button" class="link" :disabled="loading || data.page === data.pages" @click="load(data.page + 1)">Далее</button>
+          </template>
+          <small v-else>Обновлено в {{ clock(data.now) }}</small>
+        </footer>
+      </template>
+    </section>
+
+    <section v-if="instruments.length" class="card devices" aria-labelledby="devices-title">
+      <h2 id="devices-title">Приборы раздела <span>{{ instruments.length }}</span></h2>
+      <article v-for="item in instruments" :key="item.id" :class="{ selected: item.id === Number(instrument) }">
+        <div>
+          <button type="button" class="device-name" :title="'Посмотреть расписание · ' + item.name"
+                  @click="showSchedule(item.id)">{{ item.name }}</button>
+          <small><template v-if="item.code !== item.name">{{ item.code }} · </template>{{ item.room }}</small>
+        </div>
+        <div class="info">{{ item.kind }}<small v-if="item.gradient_axis !== 'none'">{{ item.gradient_label }}</small></div>
+        <span v-if="item.status !== 'active'" class="unavailable">{{ item.status_label }}</span>
+        <div class="actions">
+          <button type="button" class="link" @click="showSchedule(item.id)">Расписание</button>
+          <button v-if="item.status === 'active'" type="button" class="outline" @click="openForm(item.id)">Записаться</button>
+        </div>
+      </article>
+    </section>
+    <BookingDialog v-if="draft" :instruments="available" :initial="draft" :time-zone="data.time_zone"
+                   @close="draft = null" @created="created" @refresh="load(1, true)" />
+  </section>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
-import { fetchApi, postApi } from '../../services/api'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import UiIcon from '../../components/UiIcon.vue'
+import { fetchApi, session } from '../../services/api'
+import BookingDialog from './BookingDialog.vue'
+import { clock, dateText, dayOf, initials, instrumentTitle, period, scheduleUrl, state } from './schedule.js'
 
-const instruments = ref([])
-const bookings = ref([])
-const statusMsg = ref('')
-const timeZone = ref('')
-const saving = ref(false)
-const failed = ref(false)
-
-const bookingForm = reactive({
-  instrument_id: null,
-  start_time: '',
-  end_time: '',
-  purpose: ''
+const icons = { pcr: 'assays', gels: 'electrophoresis', extraction: 'dna_extraction', other: 'equipment' }
+const periods = [['', 'Ближайшие'], ['today', 'Сегодня'], ['tomorrow', 'Завтра']]
+const states = { active: 'Идёт сейчас', planned: 'Предстоит', ended: 'Завершена' }
+const statusKey = 'labcrm.equipment.showStatus.' + session.value.username
+const showStatus = ref(false)
+try {
+  showStatus.value = localStorage.getItem(statusKey) === 'true'
+} catch { /* Хранилище браузера может быть отключено. */ }
+watch(showStatus, enabled => {
+  try { localStorage.setItem(statusKey, String(enabled)) } catch { /* Выбор действует до закрытия страницы. */ }
 })
+const section = ref('pcr')
+const instrument = ref('')
+const day = ref('')
+const data = shallowRef(null)
+const draft = ref(null)
+const error = ref('')
+const notice = ref('')
+const loading = ref(false)
+const refreshing = ref(false)
+const customDay = computed(() => !periods.some(([key]) => day.value === key))
+const devices = computed(() => data.value?.instruments || [])
+const byId = computed(() => new Map(devices.value.map(i => [i.id, i])))
+const instruments = computed(() => devices.value.filter(i => i.section === section.value))
+const available = computed(() => instruments.value.filter(i => i.status === 'active'))
+const selectedAvailable = computed(() => available.value.find(i => i.id === Number(instrument.value)))
+const rows = computed(() => (data.value?.bookings || []).map(row => ({
+  ...row, ...period(row), device: byId.value.get(row.instrument_id), state: state(row, data.value.now),
+})))
+const count = id => devices.value.filter(i => i.section === id).length
 
-async function loadEquipment() {
+let version = 0
+async function load(page = 1, background = false) {
+  const request = ++version
+  loading.value = true
+  refreshing.value = background
+  error.value = ''
   try {
-    const data = await fetchApi('/api/equipment/')
-    instruments.value = data.instruments || []
-    bookings.value = data.bookings || []
-    timeZone.value = data.time_zone
-    const available = instruments.value.filter(item => item.status === 'active')
-    if (!available.some(item => item.id === bookingForm.instrument_id)) {
-      bookingForm.instrument_id = available[0]?.id ?? null
-    }
-    if (!available.length) statusMsg.value = 'Сейчас нет доступных приборов.'
-  } catch (error) {
-    statusMsg.value = error.message
-  }
-}
-
-async function createBooking() {
-  if (saving.value) return
-  saving.value = true
-  failed.value = false
-  statusMsg.value = ''
-  try {
-    await postApi('/api/equipment/', bookingForm)
-    statusMsg.value = 'Запись создана.'
-    bookingForm.start_time = ''
-    bookingForm.end_time = ''
-    bookingForm.purpose = ''
-    await loadEquipment()
-  } catch (error) {
-    failed.value = true
-    statusMsg.value = error.message
+    const next = await fetchApi(scheduleUrl({ section: section.value, instrument: instrument.value, day: day.value, page }), { silent: true })
+    if (request === version) data.value = next
+  } catch (e) {
+    if (request === version) error.value = e.message
   } finally {
-    saving.value = false
+    if (request === version) loading.value = refreshing.value = false
   }
 }
 
-onMounted(loadEquipment)
+function chooseSection(id) {
+  section.value = id
+  instrument.value = ''
+  notice.value = ''
+  load()
+}
+
+function chooseDay(value) {
+  day.value = value
+  notice.value = ''
+  load()
+}
+
+function chooseInstrument(value) {
+  instrument.value = value
+  notice.value = ''
+  load()
+}
+
+function showSchedule(id) {
+  chooseInstrument(String(id))
+  document.getElementById('schedule-title')?.scrollIntoView({ block: 'start' })
+}
+
+function openForm(id) {
+  draft.value = {
+    instrument_id: id || selectedAvailable.value?.id || available.value[0].id,
+    day: data.value.day || data.value.today,
+    now: data.value.now,
+  }
+}
+
+function created(booking) {
+  draft.value = null
+  day.value = dayOf(booking.start_time)
+  instrument.value = String(booking.instrument_id)
+  notice.value = 'Запись создана · ' + dateText(day.value) + ' · ' + period(booking).times
+  load()
+  document.getElementById('schedule-title')?.scrollIntoView({ block: 'nearest' })
+}
+
+let timer
+function refreshVisible() {
+  if (!document.hidden && !loading.value && !draft.value) load(data.value?.page || 1, true)
+}
+onMounted(() => {
+  load()
+  timer = setInterval(refreshVisible, 60000)
+  document.addEventListener('visibilitychange', refreshVisible)
+})
+onUnmounted(() => {
+  version++
+  clearInterval(timer)
+  document.removeEventListener('visibilitychange', refreshVisible)
+})
 </script>
 
-<style scoped>
-.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 14px; margin-bottom: 20px; }
-label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
-input, select { font: inherit; font-weight: 400; color: #102537; background: white; width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid #bacbd4; border-radius: 6px; padding: 10px 8px; height: 42px; }
-p { color: #475569; font-size: 14px; }
-[role="status"] { display: inline-block; padding: 8px 12px; font-size: 14px; }
-</style>
+<style scoped src="./equipment.css"></style>

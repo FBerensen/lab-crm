@@ -30,6 +30,7 @@ from assays.services import (
     export_assay_to_author_folder,
 )
 from equipment.models import Instrument, InstrumentBooking
+from equipment.schedule import schedule
 from natcenter.models import NatCenterBatch, NatCenterAliquot, NatCenterStageEvent
 from knowledge.models import KnowledgeArticle
 from lab.worklog6_permissions import can_post
@@ -538,38 +539,7 @@ def api_equipment(request, body=None):
         )
         return JsonResponse({"id": booking.pk, "status": "booked"}, status=201)
 
-    instruments = [
-        {
-            "id": i.pk,
-            "name": i.name,
-            "code": i.code,
-            "room": i.room or "—",
-            "kind": i.get_kind_display(),
-            "gradient_axis": i.gradient_axis,
-            "gradient_label": i.get_gradient_axis_display(),
-            "status": i.status,
-            "status_label": i.get_status_display(),
-            "notes": i.notes,
-        }
-        for i in Instrument.objects.all()
-    ]
-    bookings = [
-        {
-            "id": b.pk,
-            "instrument_id": b.instrument_id,
-            "instrument": b.instrument.name,
-            "user": b.user.username,
-            "start_time": timezone.localtime(b.start_time).isoformat(),
-            "end_time": timezone.localtime(b.end_time).isoformat(),
-            "purpose": b.purpose,
-        }
-        for b in InstrumentBooking.objects.filter(end_time__gt=timezone.now())
-        .select_related("instrument", "user").order_by("start_time", "pk")[:100]
-    ]
-    return JsonResponse({
-        "instruments": instruments, "bookings": bookings,
-        "time_zone": timezone.get_current_timezone_name(),
-    })
+    return schedule(request)
 
 
 def _extraction_team(batch):
