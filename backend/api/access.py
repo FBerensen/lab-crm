@@ -3,6 +3,7 @@ import json
 from decimal import InvalidOperation
 from functools import wraps
 
+from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.views import LoginView
@@ -62,6 +63,7 @@ def session(request):
         )
     if staff:
         data["admin_url"] = reverse("admin:index")
+        data["microplants_origin"] = settings.CRM_PUBLIC_URL
         data["natcenter_supervisor"] = lead(request.user)
         if data["natcenter_supervisor"]:
             data["reports_unread"] = request.user.natcenter_inbox.filter(

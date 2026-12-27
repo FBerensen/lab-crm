@@ -7,6 +7,7 @@ from api import views as api_views
 from api.access import LabLoginView
 from users.registration import register
 from worklog.consumables import consumables
+from microplants.labels import qr_label
 
 ADMIN_URL = os.getenv("DJANGO_ADMIN_URL", "admin/").lstrip("/")
 if not ADMIN_URL.endswith("/"):
@@ -19,6 +20,9 @@ urlpatterns = [
     path("api/logout/", LogoutView.as_view(next_page="/"), name="lab_logout"),
     path("api/passports/", include("samples.urls")),
     path("api/worklog/<int:work_id>/consumables/", consumables, name="work_consumables"),
+    path("api/worklog/form-stock/", api_views.form_stock, name="form_stock"),
+    path("api/microplants/<uuid:token>/qr/", qr_label, name="plant_qr"),
+    path("api/microplants/", include("microplants.urls")),
     path("api/", include("api.urls")),
     path("", lambda request: redirect(f"/{ADMIN_URL}")),
     path(ADMIN_URL, admin.site.urls),

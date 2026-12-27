@@ -7,6 +7,7 @@
 
 <script>
 const paths = {
+  microplants: 'M12 21v-7C12 6 16 3 22 3c0 6-3 10-10 10M12 17C12 10 8 7 2 7c0 6 4 9 10 9M6 21h12',
   documents: 'M6 3h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 0v6h6M8 13h8m-8 4h5',
   assays: 'M8 3h8m-6 0v6l-6 9a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-6-9V3M7 14c4-3 6 3 10 0M11 17h.1',
   equipment: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM3 10h18M8 3v4m8-4v4M8 15l3 3 5-5',

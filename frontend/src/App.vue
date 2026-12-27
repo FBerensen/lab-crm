@@ -4,6 +4,7 @@
       <div class="brand">
         <LabMark />
         LabCRM
+        <span class="release" title="Предрелизная сборка 0.1.0-rc.1">RC 1</span>
         <button class="menu-button" :aria-expanded="menuOpen" aria-controls="sections"
                 @click="menuOpen = !menuOpen">{{ menuOpen ? 'Закрыть' : 'Меню' }}<span v-if="unread && !menuOpen"> · {{ unread }}</span></button>
       </div>
@@ -15,6 +16,7 @@
         <ReportInbox v-if="session.natcenter_supervisor" @unread="unread = $event" />
         <nav aria-label="Разделы лаборатории">
           <router-link v-for="item in visibleModules" :key="item.name" :to="item.path"
+                       :class="{ 'router-link-active': item.name === 'microplants' && route.name === 'microplant' }"
                        @click="menuOpen = false"><UiIcon :name="item.name" />{{ item.meta.title }}</router-link>
         </nav>
         <div class="account">

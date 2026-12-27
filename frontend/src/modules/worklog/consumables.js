@@ -18,7 +18,7 @@ function places(row) {
   return row.inputUnit === row.unit ? 4 : 4 + units[row.inputUnit] - units[row.unit]
 }
 
-function parse(value, digits = 4) {
+export function parse(value, digits = 4) {
   const match = /^([0-9]{1,21})(?:[.,]([0-9]{1,13}))?$/.exec(value)
   if (!match) return null
   const [, whole, fraction = ''] = match
@@ -31,7 +31,7 @@ function parse(value, digits = 4) {
   return !fraction && BigInt(whole) % multiple === 0n ? BigInt(whole) / multiple : null
 }
 
-function format(amount, digits = 4) {
+export function format(amount, digits = 4) {
   if (amount === 0n) return '0'
   if (amount < 0n) return '-' + format(-amount, digits)
   if (digits <= 0) return String(amount) + '0'.repeat(-digits)
@@ -97,7 +97,9 @@ export function split(row) {
 export function difference(row, reference) {
   const total = read(row, row.total)
   if (reference == null || total == null) return ''
-  const delta = total - parse(reference)
+  const baseline = parse(reference)
+  if (baseline == null) return ''
+  const delta = total - baseline
   return delta === 0n ? '' : (delta > 0n ? '+' : '') + quantity(format(delta))
 }
 

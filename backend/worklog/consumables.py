@@ -114,6 +114,7 @@ def _sheet(work, user, approver, *, lock=False):
         "actor": work.actor.username, "day": work.actual_day, "samples": len(members), "size": len(scope),
         "rows": rows, "posted": posted, "has_lines": bool(lines), "changed": changed, "closed": closed,
         "can_post": approver, "assay_id": request.assay_id if request else None,
+        "from_form": bool(saved and saved.get("source") == "form"),
         "saved_by": saved["author"] if saved else "", "saved_at": saved["at"] if saved else None,
         "posted_by": request.posted_by.username if posted else "",
         "posted_at": timezone.localtime(request.posted_at) if posted else None,
@@ -160,6 +161,8 @@ def _save(work, user, data, members, before, items):
             "actual": str(free + reserved),
             **{k: str(row[k]) if row[k] is not None else None for k in ("plan", "remaining", "suggested")},
         })
+        if data["from_form"]:
+            snapshot[-1]["suggested"] = row["baseline"]
 
     # Состав и единицы сверены под блокировками. Все значения в единицах склада.
     _, request = lock_pending(work.pk)
@@ -183,6 +186,8 @@ def _save(work, user, data, members, before, items):
         "task": work.task_id, "members": members, "size": data["size"], "author": user.username,
         "at": timezone.localtime().isoformat(), "rows": snapshot, "has_lines": work.expense_lines.exists(),
     }
+    if data["from_form"]:
+        request.estimate["source"] = "form"
     request.save(update_fields=["estimate"])
     record(user, request, {
         "действие": "Сохранение факта без списания", "журнал": work.pk, "расчёт": request.estimate,

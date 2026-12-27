@@ -33,13 +33,21 @@
 
         <div class="toolbar-group">
           <button @click="printBlank" class="tb-btn">🖨️ Печать</button>
-          <button v-if="!expenseId" @click="saveAssay()" :disabled="!balanceOk || saving" class="tb-btn tb-btn-save">
+          <label for="stock-mode"><strong>Склад</strong></label>
+          <select id="stock-mode" v-model="stockMode" class="tb-select" :disabled="saving" @change="expenseId = null; saveMessage = ''">
+            <option value="auto">Из расчёта</option>
+            <option value="log">По журналу</option>
+            <option value="none">Без списания</option>
+          </select>
+          <button v-if="stockMode === 'none'" @click="saveAssay()" :disabled="!balanceOk || saving" class="tb-btn tb-btn-save">
             💾 Сохранить в папку автора (.xlsx)
           </button>
         </div>
       </div>
 
-      <ExpenseChoice v-model:work-id="expenseId" :jobs="jobs" :saving="saving" :ready="balanceOk" @issue="saveAssay" />
+      <FormStock v-if="stockMode === 'auto'" :get-form="formPayload" :source="stockSource" :ready="balanceOk"
+                 :saving="saving" :receipt="receipt" @issue="saveAssay(null, $event)" @restart="receipt = null; saveMessage = ''" />
+      <ExpenseChoice v-if="stockMode === 'log'" v-model:work-id="expenseId" :saving="saving" :ready="balanceOk" @issue="saveAssay" />
       <div v-if="saveMessage" class="save-banner" role="status" :class="{ 'save-error': saveMessage.startsWith('❌') }">
         {{ saveMessage }}
       </div>
@@ -340,13 +348,16 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, defineAsyncComponent } from 'vue'
 import { fetchApi, postApi } from '../../services/api'
 import ContextualTips from '../../components/ContextualTips.vue'
-import ExpenseChoice from './ExpenseChoice.vue'
+import FormStock from './FormStock.vue'
+const ExpenseChoice = defineAsyncComponent(() => import('./ExpenseChoice.vue'))
 
+const stockMode = ref('auto')
+const receipt = ref(null)
+const stockSource = computed(() => JSON.stringify(computedRows.value.map(row => [row.name || '', row.total_volume_ul])))
 const assays = ref([])
-const jobs = ref([])
 const expenseId = ref(null)
 const presets = ref([])
 const thermocyclers = ref([])
@@ -529,12 +540,10 @@ function printBlank() {
   window.print()
 }
 
-async function saveAssay(expense = null) {
-  if (saving.value || (expense?.worklog ?? null) !== expenseId.value) return
-  saveMessage.value = 'Сохраняем бланк ВНИИР...'
+function formPayload() {
   const firstPlate = setupForm.blocks_json.find(b => b.plate)?.plate || setupForm.forward_primer_seq || 'ПЦР'
   const numericTa = parseFloat(String(annealingText.value).replace(',', '.'))
-  const payload = {
+  return {
     ...setupForm,
     title: firstPlate,
     annealing_temp_c: Number.isFinite(numericTa) ? numericTa : null,
@@ -542,17 +551,28 @@ async function saveAssay(expense = null) {
       .filter(Boolean)
       .join(' | ')
   }
+}
+
+async function saveAssay(expense = null, formStock = null) {
+  if (saving.value || (expense?.worklog ?? null) !== expenseId.value || (formStock && receipt.value)) return
+  saveMessage.value = 'Сохраняем бланк ВНИИР...'
+  const payload = formPayload()
   saving.value = true
   try {
+    if (formStock) payload.form_stock = formStock
     if (expense) payload.expense = expense
     const data = await postApi('/api/assays/', payload)
+    if (formStock) receipt.value = data.expense
     saveMessage.value = `✅ Бланк сохранён в папке автора: media/${data.journal_file_path}`
     if (data.expense) {
-      jobs.value = jobs.value.filter(job => job.id !== data.expense.worklog)
       expenseId.value = null
       saveMessage.value += data.expense.posted ? ' · Расход списан со склада.' : ' · Заявка ждёт подтверждения.'
     }
-    await loadAll()
+    try {
+      await loadHistory(true)
+    } catch {
+      saveMessage.value += ' История не обновилась. Обновите страницу для проверки записи.'
+    }
   } catch (error) {
     saveMessage.value = `❌ ${error.message}`
   } finally {
@@ -560,14 +580,17 @@ async function saveAssay(expense = null) {
   }
 }
 
+async function loadHistory(silent = false) {
+  const data = await fetchApi('/api/assays/?history=1', { silent })
+  assays.value = data.assays || []
+}
+
 async function loadAll() {
   try {
-    const [aData, pData] = await Promise.all([
-      fetchApi('/api/assays/'),
-      fetchApi('/api/assays/presets/')
+    const [pData] = await Promise.all([
+      fetchApi('/api/assays/presets/'),
+      loadHistory()
     ])
-    assays.value = aData.assays || []
-    jobs.value = aData.expenses || []
     presets.value = pData.presets || []
     thermocyclers.value = pData.thermocyclers || []
     selectCycler(selectedCyclerName.value)

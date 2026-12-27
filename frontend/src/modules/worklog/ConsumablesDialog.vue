@@ -134,7 +134,7 @@ const error = ref('')
 const stale = ref(false)
 const items = computed(() => rows.value.map(split))
 const invalid = computed(() => items.value.includes(null))
-const reference = row => editing.value || !sheet.value.saved_by ? row.suggested : row.baseline
+const reference = row => sheet.value.from_form || (!editing.value && sheet.value.saved_by) ? row.baseline : row.suggested
 
 function delta(row) {
   if (!editing.value && !sheet.value.has_lines && !sheet.value.saved_by) return ''

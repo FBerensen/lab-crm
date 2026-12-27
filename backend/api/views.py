@@ -7,7 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import connection, transaction
 from django.db.models import Count, F, Prefetch, Q, Value
-from django.db.models.functions import Concat
+from django.db.models.functions import Concat, Round
 from django.http import JsonResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -34,6 +34,8 @@ from natcenter.models import NatCenterBatch, NatCenterAliquot, NatCenterStageEve
 from knowledge.models import KnowledgeArticle
 from lab.worklog6_permissions import can_post
 from worklog.consumables import ExpenseConflict, attach_expense, available_expenses, with_expenses
+from worklog.form_stock import attach_form_stock, review, search_lots
+from worklog.lot_search import lot_match
 
 
 logger = logging.getLogger(__name__)
@@ -105,6 +107,32 @@ def api_overview(request):
 
 @staff_api("GET")
 def api_warehouse(request):
+    stock = request.GET.get("view") == "stock"
+    queryset = Lot.objects.select_related("category", "storage_place").order_by("name", "pk")
+    if stock:
+        states = {
+            "low": Q(quantity__lt=Round(F("reserved") + F("minimum"), 4)),
+            "expired": Q(expiry__lt=timezone.localdate()),
+            "pending": Q(released=False),
+        }
+        state = request.GET.get("state", "all")
+        query = request.GET.get("q", "")[:240].replace("\x00", "").strip()
+        if state != "all" and state not in states:
+            return JsonResponse({"error": "Выберите фильтр по складу."}, status=400)
+        summary = Lot.objects.aggregate(
+            total=Count("pk"), **{key: Count("pk", filter=condition) for key, condition in states.items()},
+        )
+        if state in states:
+            queryset = queryset.filter(states[state])
+        if query:
+            queryset = queryset.filter(lot_match(query))
+        paginator = Paginator(queryset, 30)
+        if not query:
+            paginator.count = summary["total" if state == "all" else state]
+        page = paginator.get_page(request.GET.get("page", 1))
+        queryset = page.object_list
+    else:
+        queryset = queryset[:100]
     lots = [
         {
             "id": l.pk,
@@ -122,8 +150,11 @@ def api_warehouse(request):
             "expired": l.expired,
             "low_stock": l.free < l.minimum,
         }
-        for l in Lot.objects.select_related("category", "storage_place").order_by("name", "pk")[:100]
+        for l in queryset
     ]
+    if stock:
+        return JsonResponse({"lots": lots, "summary": summary, "total": paginator.count,
+                             "page": page.number, "pages": paginator.num_pages})
     places = [
         {
             "id": p.pk,
@@ -336,8 +367,15 @@ def api_assays_presets(request):
     })
 
 
+@staff_api("GET", "POST")
+def form_stock(request, body=None):
+    if body is None:
+        return JsonResponse({"lots": search_lots(request.GET.get("q", "").strip()[:240])})
+    return _save_assay(request.user, body, stock_preview=True)
+
+
 @transaction.atomic
-def _save_assay(user, body):
+def _save_assay(user, body, *, stock_preview=False):
     blocks = body.get("blocks_json") or []
     blocks_sum = sum(int(b.get("rxn") or 0) for b in blocks)
     samples_count = blocks_sum if blocks_sum > 0 else int(body.get("samples_count", 96))
@@ -351,6 +389,11 @@ def _save_assay(user, body):
     calc = calculate_vniir_master_mix(raw_components, total_rxn, v_rxn, v_dna, split_tubes)
     if not calc["balance_ok"]:
         return JsonResponse({"error": calc["balance_status"]}, status=400)
+
+    if stock_preview:
+        return JsonResponse(review(user, calc["rows"], body.get("links", {})))
+    if "expense" in body and "form_stock" in body:
+        raise ValidationError("Выберите только один источник расхода.")
 
     assay = AssaySetup(
         actor=user,
@@ -390,7 +433,9 @@ def _save_assay(user, body):
             volume_per_rxn_ul=Decimal(str(row["volume_per_rxn_ul"])),
         )
     result = {"id": assay.pk, "status": "saved"}
-    if "expense" in body:
+    if "form_stock" in body:
+        result["expense"] = attach_form_stock(user, assay, calc["rows"], body["form_stock"])
+    elif "expense" in body:
         result["expense"] = attach_expense(assay, user, body["expense"])
     result["journal_file_path"] = export_assay_to_author_folder(assay)
     return JsonResponse(result, status=201)
@@ -409,6 +454,8 @@ def api_assays(request, body=None):
             logger.exception("Не удалось сохранить файл журнала")
             return JsonResponse({"error": "Не удалось записать файл журнала."}, status=500)
 
+    if request.GET.get("expenses") == "1":
+        return JsonResponse({"expenses": available_expenses(request.user)})
     approver = can_post(request.user)
     items = [
         {
@@ -432,6 +479,8 @@ def api_assays(request, body=None):
         }
         for a in AssaySetup.objects.select_related("actor", "instrument", "work_expense").order_by("-actual_day", "-pk")[:50]
     ]
+    if request.GET.get("history") == "1":
+        return JsonResponse({"assays": items})
     return JsonResponse({"assays": items, "expenses": available_expenses(request.user)})
 
 

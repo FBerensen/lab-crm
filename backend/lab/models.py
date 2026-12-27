@@ -951,6 +951,16 @@ class MaterialPassport(models.Model):
         verbose_name_plural = 'Паспорта материалов'
         ordering = ('vir_catalogue_number', 'pk')
 
+class FormStockLink(models.Model):
+    """Запомненная сотрудником связь подписи строки со складской карточкой."""
+    actor = models.ForeignKey(USER, on_delete=models.CASCADE)
+    label = models.CharField(max_length=160)
+    lot = models.ForeignKey(Lot, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["actor", "label"], name="unique_actor_form_stock_label")]
+
+
 class WorkExpenseRequest(models.Model):
     id = models.BigAutoField(primary_key=True, serialize=False)
     worklog = models.OneToOneField('WorkLog', on_delete=models.PROTECT, related_name='expense_request', verbose_name='Запись журнала')
@@ -961,6 +971,7 @@ class WorkExpenseRequest(models.Model):
     estimate = models.JSONField('Расчёт расходников при сохранении факта', null=True, editable=False)
     assay = models.OneToOneField('AssaySetup', verbose_name='Бланк', related_name='work_expense',
                                  on_delete=models.PROTECT, null=True, editable=False)
+    receipt_uid = models.UUIDField("Идентификатор списания по бланку", null=True, editable=False, unique=True)
 
     class Meta:
         verbose_name = 'Расход по журналу'
@@ -1264,3 +1275,4 @@ from users.models import Laboratory, LaboratoryMembership
 from natcenter.report_models import NatCenterMonthlyReport, NatCenterReportDelivery
 from samples.custody_models import SampleCustody
 from samples.record_models import SampleRecord
+from microplants.models import PlantBatch, PlantCard, PlantCost, PlantEvent

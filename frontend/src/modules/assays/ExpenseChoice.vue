@@ -2,15 +2,16 @@
   <section class="choice" aria-label="Списание со склада">
     <div class="picker">
       <label for="expense-work">Расход со склада</label>
-      <select id="expense-work" :value="workId || ''" :disabled="saving" @change="$emit('update:workId', Number($event.target.value) || null)">
-        <option value="">Без списания</option>
+      <select id="expense-work" :value="workId || ''" :disabled="saving || fetching" @change="$emit('update:workId', Number($event.target.value) || null)">
+        <option value="">Выберите запись</option>
         <option v-for="job in jobs" :key="job.id" :value="job.id">
           №{{ job.id }} · {{ job.operation }} · {{ formatTime(job.actual_day) }} · {{ job.task__title || 'Без задачи' }}
         </option>
       </select>
       <button v-if="workId" type="button" :disabled="loading || saving" @click="load">Обновить расход</button>
     </div>
-    <p v-if="!jobs.length">Для списания нужна ваша открытая <router-link to="/worklog">запись журнала</router-link> с планом или заявкой.</p>
+    <p v-if="fetching" role="status">Загружаем записи…</p>
+    <p v-else-if="!jobs.length">Для списания нужна ваша открытая <router-link to="/worklog">запись журнала</router-link> с планом или заявкой.</p>
     <p v-else-if="!workId">Выберите свою запись журнала, чтобы сохранить бланк и учесть расход одним нажатием.</p>
     <p v-if="loading" role="status">Проверяем остатки…</p>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -50,12 +51,14 @@ import { formatTime } from '../natcenter/stages'
 import { prepareRow, split, warning } from '../worklog/consumables'
 import ConsumablesDialog from '../worklog/ConsumablesDialog.vue'
 
-const props = defineProps({ jobs: Array, workId: Number, saving: Boolean, ready: Boolean })
+const props = defineProps({ workId: Number, saving: Boolean, ready: Boolean })
 defineEmits(['update:workId', 'issue'])
 const data = shallowRef(null)
 const error = ref('')
 const loading = ref(false)
 const editing = ref(false)
+const jobs = shallowRef([])
+const fetching = ref(false)
 let sequence = 0
 
 const saved = computed(() => Boolean(data.value?.has_lines || data.value?.saved_by))
@@ -86,7 +89,20 @@ function closeEditor() {
   load()
 }
 
-watch(() => props.workId, load, { immediate: true })
+watch(() => props.workId, async id => {
+  if (id) return load()
+  sequence++
+  loading.value = false
+  data.value = null
+  fetching.value = true
+  error.value = ''
+  try {
+    const result = await fetchApi('/api/assays/?expenses=1', { silent: true })
+    jobs.value = result.expenses || []
+  } catch (e) {
+    error.value = e.message
+  } finally { fetching.value = false }
+}, { immediate: true })
 </script>
 
 <style scoped>

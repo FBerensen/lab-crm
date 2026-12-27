@@ -29,7 +29,7 @@ def prepare(folder):
         DJANGO_SECRET_KEY=secrets.token_urlsafe(64), ALLOWED_HOSTS=HOST,
         COOKIE_SECURE="0", SECURE_SSL_REDIRECT="0", TRUST_PROXY="0", CSRF_TRUSTED_ORIGINS="",
         USE_POSTGRES="0", USE_SQLITE="1", EMAIL_HOST="", EMAIL_PORT="587", REPORT_RECIPIENTS="",
-        TIME_ZONE="Europe/Moscow",
+        TIME_ZONE="Europe/Moscow", CRM_PUBLIC_URL="",
     )
     sys.path.insert(0, str(ROOT / "backend"))
     import django
@@ -107,7 +107,40 @@ def populate():
         )
         volume.participants.add(*team[:2])
         demo_passports(manager, today)
+        demo_microplants(manager, today)
     return manager
+
+
+def demo_microplants(manager, today):
+    from django.contrib.auth.models import User
+    from microplants.mutations import create_batch, create_card, create_cost
+
+    assistant = User.objects.create_user("demo-gardener", is_staff=True, first_name="Вера", last_name="Тестова")
+    batches = [create_batch(manager, {
+        "code": f"С-0{i}", "title": f"Учебная партия {i}", "date": (today - timedelta(days=14)).isoformat(),
+        "prepared_by": person.pk,
+    }) for i, person in enumerate((assistant, manager), 1)]
+    create_cost(manager, {
+        "batch": batches[0].pk, "date": batches[0].date.isoformat(), "title": "Учёт рабочего времени",
+        "kind": "labor", "quantity": "1.5", "unit": "ч", "price": "300",
+    })
+    cards = []
+    for i, (name, variety, state) in enumerate((
+        ("Земляника", "Линия А", "active"), ("Земляника", "Линия А", "review"),
+        ("Яблоня", "Линия Б", "transferred"), ("Малина", "Линия В", "active"),
+        ("Картофель", "Линия Г", "registered"), ("Земляника", "Линия А", "active"),
+    ), 1):
+        card = create_card(manager, {
+            "code": f"МКР-{i:03}", "crop": name, "variety": variety, "catalogue": f"ДЕМО-{variety[-1]}",
+            "origin": "Учебная коллекция", "parent": str(cards[0].token) if i in (2, 6) else None,
+            "date": (today - timedelta(days=7 - i)).isoformat(), "batch": batches[1 if i % 3 == 0 else 0].pk,
+            "location": f"Зал 1 · Стеллаж {i}", "owner": manager.pk, "status": state, "quantity": 3 + i,
+        })
+        cards.append(card)
+        create_cost(manager, {
+            "card": str(card.token), "date": today.isoformat(), "kind": "material", "title": "Этикетки",
+            "quantity": str(card.quantity), "unit": "шт", "price": "2.50",
+        })
 
 
 def demo_passports(manager, today):
@@ -158,6 +191,7 @@ def demo_passports(manager, today):
     printing.samples.add(*samples[2:7])
     log = WorkLog.objects.create(task=printing, actor=manager, operation="Печать этикеток", detail="Учебный расход")
     log.samples.add(*samples[2:4])
+    Lot.objects.create(code="DEMO-LEDGER", name="Учебная позиция склада", unit="мкл", quantity=Decimal("100000"))
     for code, name, unit, stock, plan in (
         ("DEMO-INK", "Чернила для маркировки", "мл", "20", "3.125"),
         ("DEMO-STAMP", "Краска для штампа", "мкл", "800", "311.25"),
@@ -197,6 +231,7 @@ def application(user, entry):
     urlpatterns.insert(0, path(entry, enter))
     urlpatterns.insert(1, path("assets/<path:path>", serve, {"document_root": DIST / "assets"}))
     urlpatterns.insert(2, path("", lambda request: HttpResponse(page)))
+    urlpatterns.append(path("microplants/<uuid:token>", lambda request, token: HttpResponse(page)))
     urlpatterns.append(re_path(r"^[\w-]+/?$", lambda request: HttpResponse(page)))
     return get_wsgi_application()
 
@@ -232,6 +267,12 @@ def check(base, entry):
     assert dashboard["progress"]["counts"]["complete"] == 53
     assert len(dashboard["stats"]["rows"]) == 3
     assert json.loads(get("api/natcenter/notifications/"))["unread"] == 1
+    plants = json.loads(get("api/microplants/"))
+    assert plants["total"] == 6
+    token = plants["rows"][0]["token"]
+    assert json.loads(get(f"api/microplants/{token}/"))["batch"]["prepared_by"]["name"]
+    assert b"<svg" in get(f"api/microplants/{token}/qr/")
+    assert "Демоверсия" in get(f"microplants/{token}").decode()
     sample_id = json.loads(get("api/passports/?scope=confirmed"))["rows"][0]["id"]
     sample = f"api/passports/sample/{sample_id}/"
     assert json.loads(get(sample))["batches"][0]["code"] == "DEMO-001"

@@ -1,6 +1,7 @@
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -18,6 +19,14 @@ if not DEBUG and (
     raise ImproperlyConfigured("Задайте уникальный DJANGO_SECRET_KEY длиной от 50 символов.")
 
 CSRF_FAILURE_VIEW = "api.access.csrf_failure"
+
+# Стабильный адрес веб-интерфейса для напечатанных этикеток.
+CRM_PUBLIC_URL = os.getenv("CRM_PUBLIC_URL", "").strip().rstrip("/")
+if CRM_PUBLIC_URL:
+    origin = urlsplit(CRM_PUBLIC_URL)
+    if (origin.scheme not in ("http", "https") or not origin.hostname or origin.username is not None
+            or origin.path or origin.query or origin.fragment or len(CRM_PUBLIC_URL) > 400):
+        raise ImproperlyConfigured("CRM_PUBLIC_URL должен содержать только протокол, имя сервера и порт.")
 
 ALLOWED_HOSTS = [
     h.strip()

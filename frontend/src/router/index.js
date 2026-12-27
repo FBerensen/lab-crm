@@ -9,6 +9,7 @@ export const modules = [
   { path: '/electrophoresis', name: 'electrophoresis', component: () => import('../modules/electrophoresis/ElectrophoresisView.vue'), meta: { title: 'Электрофорез' } },
   { path: '/dna-extraction', name: 'dna_extraction', component: () => import('../modules/dna_extraction/DnaExtractionView.vue'), meta: { title: 'Выделение ДНК' } },
   { path: '/samples', name: 'samples', component: () => import('../modules/samples/SamplesView.vue'), meta: { title: 'Образцы и планшеты' } },
+  { path: '/microplants', name: 'microplants', component: () => import('../modules/microplants/MicroplantsView.vue'), meta: { title: 'Микроклональное размножение' } },
   { path: '/warehouse', name: 'warehouse', component: () => import('../modules/warehouse/WarehouseView.vue'), meta: { title: 'Склад и хранение' } },
   { path: '/solutions', name: 'solutions', component: () => import('../modules/solutions/SolutionsView.vue'), meta: { title: 'Приготовление растворов' } },
   { path: '/worklog', name: 'worklog', component: () => import('../modules/worklog/WorklogView.vue'), meta: { title: 'Задачи и журнал работ' } },
@@ -20,6 +21,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/assays' },
     ...modules,
+    { path: '/microplants/:token', name: 'microplant', component: () => import('../modules/microplants/MicroplantsView.vue'), meta: { title: 'Паспорт МКР' } },
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ],
   scrollBehavior: () => ({ top: 0 })

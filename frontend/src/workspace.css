@@ -15,6 +15,8 @@ body {
   border-radius: 12px; background: linear-gradient(135deg, #87f4db, #43d5bf);
 }
 .sidebar .brand { padding: 0 8px; }
+.brand .release { white-space: nowrap; font-size: 11px; font-weight: 600; letter-spacing: .15px; color: #9af4e7; border-radius: 6px; background: #20505d; padding: 4px 6px; }
+@media (max-width: 370px) { .brand .release { display: none; } }
 .sections { display: flex; flex-direction: column; min-height: calc(100dvh - 74px); }
 .lab-name {
   display: grid; gap: 5px; margin: 20px 10px 0; font-size: 13px; font-weight: 500; line-height: 1.5;
@@ -104,7 +106,9 @@ th { background: #f5f8fb; color: #475569; font-weight: 600; }
   .sidebar .ui-icon { transition: transform .18s; }
   .sidebar nav a:hover .ui-icon { transform: translateX(2px); }
   .welcome-panel, .sections.open, dialog[open] { animation: enter-panel .2s ease-out; }
-  .content > section, dialog[open]::backdrop { animation: appear .18s ease-out; }
+  .content > :is(section, div), dialog[open]::backdrop { animation: appear .18s ease-out; }
+  .sidebar nav .router-link-active .ui-icon { animation: select-icon .21s ease-out; }
+  @keyframes select-icon { 0% { transform: scale(.88); } 65% { transform: scale(1.09); } }
   @keyframes appear { from { opacity: .25; } }
   @keyframes enter-panel { from { opacity: .2; transform: translateY(7px); } }
   @keyframes expand-track { from { transform: scaleX(0); } }
