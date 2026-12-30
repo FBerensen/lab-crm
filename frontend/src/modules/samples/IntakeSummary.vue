@@ -11,6 +11,9 @@
         <span class="p-badge" :class="row.marks[stage.id].status">{{ statusLabels[row.marks[stage.id].status] }}</span>
       </li>
     </ul>
+    <small v-if="row.extracted_on">Выделение ДНК по карточке Наццентра · {{ formatTime(row.extracted_on) }}
+      <template v-if="row.extraction_method"> · {{ row.extraction_method }}</template>
+    </small>
     <small v-if="row.verified_by">Сверил(а) {{ row.verified_by }} · {{ formatTime(row.verified_at) }}</small>
     <p v-if="row.notes" class="p-muted">{{ row.notes }}</p>
     <HistoryDialog v-if="history" :row="row" @close="history = false" />

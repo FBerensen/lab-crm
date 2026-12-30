@@ -48,3 +48,22 @@ class SampleRecord(models.Model):
                 name="sample_record_decision",
             ),
         ]
+
+
+class SamplePreparation(models.Model):
+    """Фактические данные конкретной пробы, а не всего каталожного номера."""
+
+    sample = models.OneToOneField("lab.Sample", on_delete=models.CASCADE, related_name="preparation")
+    extraction_method = models.CharField("Метод выделения ДНК", max_length=160, blank=True)
+    extracted_on = models.DateField("Дата выделения ДНК", null=True, blank=True)
+    rnase = models.BooleanField("Очистка РНКазой", null=True, blank=True)
+    solvent = models.CharField("Растворитель", max_length=160, blank=True)
+    revision = models.PositiveIntegerField(default=0, editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, editable=False)
+
+    class Meta:
+        app_label = "lab"
+        verbose_name = "Данные пробы"
+        verbose_name_plural = "Данные проб"
+        permissions = [("view_all_passports", "Просмотр всех проб в каталоге")]

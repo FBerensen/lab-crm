@@ -14,11 +14,16 @@ class AssaySetup(Dated):
 
     assay_type = models.CharField("Тип постановки", max_length=20, choices=AssayType.choices, default=AssayType.PCR)
     title = models.CharField("Название постановки / маркер / ген", max_length=240)
-    protocol_preset = models.CharField("Протокол ВНИИР (пресет)", max_length=160, blank=True)
+    document = models.ForeignKey("lab.MarkerDocument", on_delete=models.PROTECT, null=True, blank=True,
+                                 related_name="assays", verbose_name="Версия документа")
+    block_ref = models.CharField("Блок / выборка", max_length=120, blank=True)
+    paper_ref = models.CharField("Бумажный экземпляр", max_length=120, blank=True)
+    axis_label = models.CharField("Обозначение оси", max_length=20, blank=True)
+    protocol_preset = models.CharField("Протокол ВИР (пресет)", max_length=160, blank=True)
     task = models.ForeignKey(Task, on_delete=models.PROTECT, null=True, blank=True, related_name="assay_setups", verbose_name="Задача")
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, null=True, blank=True, related_name="assay_setups", verbose_name="Амплификатор / Прибор")
 
-    # Блоки образцов (до 6 планшетов/выборок) + запас на пипетирование в реакциях (формат ВНИИР)
+    # Блоки образцов (до 6 планшетов/выборок) + запас на пипетирование в реакциях (формат ВИР)
     blocks_json = models.JSONField(
         "Блоки образцов (планшет / ряды / реакций)",
         default=list,
@@ -58,7 +63,7 @@ class AssaySetup(Dated):
 
     program_1 = models.CharField("Программа амплификации 1", max_length=120, blank=True)
     program_2 = models.CharField("Программа амплификации 2", max_length=120, blank=True)
-    program_notes = models.TextField("Примечания (Remarks) / условия", blank=True)
+    program_notes = models.TextField("Примечание", blank=True)
     journal_file_path = models.CharField("Дубль в папке автора (путь к файлу)", max_length=500, blank=True, editable=False)
 
     @property

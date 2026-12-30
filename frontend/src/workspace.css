@@ -100,7 +100,8 @@ th { background: #f5f8fb; color: #475569; font-weight: 600; }
   .nav-group h2 { margin-bottom: 2px; }
 }
 @media (max-width: 800px) {
-  .workspace { display: block; }
+  .workspace { display: block; min-height: 0; }
+  .demo-notice { display:none; }
   .sidebar { position: static; height: auto; padding: 12px; }
   .sidebar .menu-button { display: flex; gap: 6px; align-items: center; min-height: 40px; background: #ffffff12; padding: 8px 10px; border-radius: 10px; }
   .sidebar .menu-button .ui-icon { color: #9cebdd; }
@@ -111,7 +112,8 @@ th { background: #f5f8fb; color: #475569; font-weight: 600; }
 }
 @media print {
   .sidebar { display: none; }
-  .workspace { display: block; }
+  .workspace { display: block; min-height: 0; }
+  .demo-notice { display:none; }
   .content, .card { overflow: visible; padding: 0; box-shadow: none; }
 }
 @media screen and (prefers-reduced-motion: no-preference) {

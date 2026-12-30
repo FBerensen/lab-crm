@@ -62,6 +62,8 @@ def session(request):
             logout_url=reverse("admin:logout" if staff else "lab_logout"),
         )
     if staff:
+        from equipment.schedule import service_due_count
+        data["service_due"] = service_due_count()
         data["admin_url"] = reverse("admin:index")
         data["microplants_origin"] = settings.CRM_PUBLIC_URL
         data["demo"] = getattr(settings, "LAB_DEMO", False)

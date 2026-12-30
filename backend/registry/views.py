@@ -24,7 +24,11 @@ logger = logging.getLogger(__name__)
 class DocumentForm(forms.ModelForm):
     class Meta:
         model = MarkerDocument
-        fields = ("marker", "kind", "version", "title", "paper_ref", "file")
+        fields = ("crop", "marker", "kind", "version", "title", "paper_ref", "file")
+
+    def clean_crop(self):
+        value = " ".join(self.cleaned_data["crop"].split())
+        return value.capitalize()
 
     def clean_marker(self):
         return " ".join(self.cleaned_data["marker"].upper().split())
@@ -87,11 +91,36 @@ def _choices(items):
     return [{"value": value, "label": label} for value, label in items]
 
 
+def _values(qs, field):
+    return list(qs.order_by(field).values_list(field, flat=True).distinct())
+
+
+def _catalogue(request, qs):
+    """Только действующие версии. Пустая культура обозначает старые документы."""
+    qs = qs.filter(state=MarkerDocument.State.CURRENT, kind=request.GET.get("kind"))
+    if "crop" not in request.GET:
+        return JsonResponse({"crops": _values(qs, "crop")})
+    qs = qs.filter(crop=request.GET["crop"])
+    if "marker" not in request.GET:
+        return JsonResponse({"markers": _values(qs, "marker")})
+    doc = qs.filter(marker=request.GET["marker"]).values(
+        "id", "crop", "marker", "version", "title", "paper_ref",
+    ).first()
+    if doc:
+        doc["download"] = reverse("marker_download", args=[doc["id"]])
+    return JsonResponse({"document": doc})
+
+
 @staff_api("GET", "POST", multipart=True)
 def documents(request):
     if request.method == "POST":
         return _store(request)
     qs = _visible(request.user)
+    if request.GET.get("catalogue") == "1":
+        return _catalogue(request, qs)
+    crops = _values(qs, "crop")
+    if "crop" in request.GET:
+        qs = qs.filter(crop=request.GET["crop"])
     state = request.GET.get("state", MarkerDocument.State.CURRENT)
     if state:
         qs = qs.filter(state=state)
@@ -104,12 +133,13 @@ def documents(request):
     pages = Paginator(qs, 25)
     page = pages.get_page(request.GET.get("page", 1))
     return JsonResponse({
+        "crops": crops,
         "can_review": lead(request.user),
         "kinds": _choices(MarkerDocument.Kind.choices),
         "states": _choices(MarkerDocument.State.choices),
         "total": pages.count, "page": page.number, "pages": pages.num_pages,
         "documents": [{
-            "id": doc.pk, "marker": doc.marker, "kind": doc.get_kind_display(),
+            "id": doc.pk, "crop": doc.crop, "marker": doc.marker, "kind": doc.get_kind_display(),
             "version": doc.version, "title": doc.title, "paper_ref": doc.paper_ref,
             "state": doc.state, "state_label": doc.get_state_display(),
             "filename": doc.original_name,
@@ -147,7 +177,7 @@ def review(request, body):
         return JsonResponse({"error": "Документ не найден."}, status=404)
     # Единый порядок блокировки при одновременной смене версий.
     group = MarkerDocument.objects.select_for_update().filter(
-        marker=target.marker, kind=target.kind,
+        crop=target.crop, marker=target.marker, kind=target.kind,
     ).order_by("pk")
     records = {item.pk: item for item in group}
     target = records[pk]

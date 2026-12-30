@@ -81,6 +81,25 @@ class DocumentRegistryTests(TestCase):
         self.assertEqual(self.review(second, "archive").status_code, 200)
         self.assertEqual(self.client.get(self.url, {"kind": "pcr"}).json()["total"], 0)
 
+    def test_catalogue_is_scoped_to_kind_and_crop_and_only_shows_current(self):
+        first = self.upload(crop="  ГОРОХ ").json()["id"]
+        other = self.upload(crop="Ячмень").json()["id"]
+        second = self.upload("2", crop="Горох").json()["id"]
+        self.upload(crop="Овёс")
+        self.client.force_login(self.lead)
+        for pk in [first, other, second]:
+            self.assertEqual(self.review(pk).status_code, 200)
+        params = {"catalogue": 1, "kind": "pcr"}
+        self.assertEqual(self.client.get(self.url, params).json()["crops"], ["Горох", "Ячмень"])
+        self.assertEqual(self.client.get(self.url, {**params, "kind": "restriction"}).json()["crops"], [])
+        self.client.force_login(self.colleague)
+        for crop, pk in [("Горох", second), ("Ячмень", other)]:
+            params["crop"] = crop
+            self.assertEqual(self.client.get(self.url, params).json()["markers"], ["MR-01"])
+            doc = self.client.get(self.url, {**params, "marker": "MR-01"}).json()["document"]
+            self.assertEqual(doc["id"], pk)
+            self.assertEqual(self.client.get(self.url, {"crop": crop}).json()["total"], 1)
+
     def test_duplicate_and_invalid_file_do_not_overwrite(self):
         self.assertEqual(self.upload().status_code, 201)
         self.assertIn(self.upload(marker="MR-01").status_code, (400, 409))

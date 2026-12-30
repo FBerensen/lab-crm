@@ -4,7 +4,9 @@
       <h1>База знаний</h1>
       <a class="primary" :href="adminPath + 'add/'">Добавить материал</a>
     </header>
-    <p class="intro">В подсказках по разделам видны только материалы, которые проверил руководитель.</p>
+    <p class="intro">В подсказках по разделам видны только материалы, которые проверил руководитель.
+      Аннотации из <a href="https://apgena.ru/rubrics/baza/" target="_blank" rel="noopener noreferrer">базы APGENA</a>
+      доступны без интернета. Для чтения первоисточника нужно подключение.</p>
 
     <p v-if="loading" role="status">Загружаем материалы…</p>
     <p v-else-if="!articles.length" class="card">Пока нет доступных материалов. Здесь появятся ваши черновики и проверенные публикации.</p>
@@ -34,6 +36,7 @@
             <option value="">Все статусы</option>
             <option value="verified">Проверенные</option>
             <option value="pending">Без проверки</option>
+            <option value="external">Внешние источники</option>
           </select>
         </label>
       </div>
@@ -48,23 +51,23 @@
           <div class="meta">
             <span>{{ article.category_label }} · {{ article.kind_label }}</span>
             <span class="badge" :class="{ verified: article.is_verified }">
-              {{ article.is_verified ? 'Проверено' : 'Без проверки' }}
+              {{ article.external ? 'Внешний источник' : article.is_verified ? 'Проверено' : 'Без проверки' }}
             </span>
           </div>
           <h2>{{ article.title }}</h2>
           <p>{{ article.summary }}</p>
           <details>
-            <summary>Полный текст</summary>
+            <summary>{{ article.external ? 'Аннотация и источник' : 'Полный текст' }}</summary>
             <p class="full-text">{{ article.content }}</p>
             <a v-if="article.link" :href="article.link.href" target="_blank" rel="noopener noreferrer"
-               referrerpolicy="no-referrer">Открыть иллюстрацию на {{ article.link.hostname }} ↗</a>
+               referrerpolicy="no-referrer">{{ article.external ? 'Читать на' : 'Открыть иллюстрацию на' }} {{ article.link.hostname }} ↗</a>
           </details>
           <footer>
-            <span>Автор · {{ article.author }}</span>
+            <span>{{ article.external ? 'Источник' : 'Автор' }} · {{ article.author }}</span>
             <span v-if="article.is_verified">
               Проверил {{ article.verified_by }} · {{ date.format(new Date(article.verified_at)) }}
             </span>
-            <a :href="adminPath + article.id + '/change/'">Карточка материала</a>
+            <a v-if="!article.external" :href="adminPath + article.id + '/change/'">Карточка материала</a>
           </footer>
         </article>
       </div>
@@ -73,11 +76,12 @@
 </template>
 
 <script setup>
+import { references } from './references'
 import { ref, computed, onMounted } from 'vue'
 import { fetchApi, session } from '../../services/api'
 
 const adminPath = computed(() => session.value.admin_url + 'lab/knowledgearticle/')
-const articles = ref([])
+const articles = ref(references)
 const search = ref('')
 const category = ref('')
 const kind = ref('')
@@ -97,8 +101,9 @@ const results = computed(() => {
   return articles.value.filter(item => {
     if (category.value && item.category !== category.value) return false
     if (kind.value && item.kind !== kind.value) return false
-    if (status.value && item.is_verified !== (status.value === 'verified')) return false
-    return !query || [item.title, item.summary, item.content, item.author]
+    const state = item.external ? 'external' : item.is_verified ? 'verified' : 'pending'
+    if (status.value && state !== status.value) return false
+    return !query || [item.title, item.summary, item.content, item.author, item.category_label]
       .some(text => text.toLowerCase().includes(query))
   })
 })
@@ -120,7 +125,7 @@ function illustrationLink(value) {
 onMounted(async () => {
   try {
     const { articles: items } = await fetchApi('/api/knowledge/')
-    articles.value = items.map(item => ({ ...item, link: illustrationLink(item.infographic_url) }))
+    articles.value = items.map(item => ({ ...item, link: illustrationLink(item.infographic_url) })).concat(references)
   } catch {
     // App.vue displays the shared API error and retry action.
   } finally {

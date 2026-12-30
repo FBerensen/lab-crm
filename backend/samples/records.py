@@ -11,7 +11,7 @@ from django.http import FileResponse, JsonResponse
 from django.urls import path, reverse
 from django.utils import timezone
 
-from api.access import staff_api
+from .access import sample_api
 from lab.admin import audit
 from lab.models import Sample, lead
 from .record_models import SampleRecord
@@ -85,7 +85,7 @@ def _store(request, sample_id):
     return JsonResponse({"id": record.pk, "state": record.state}, status=201)
 
 
-@staff_api("GET", "POST", multipart=True)
+@sample_api("GET", "POST", multipart=True)
 def records(request, sample_id):
     if not 0 < sample_id < 2**63 or not Sample.objects.filter(pk=sample_id).exists():
         return JsonResponse({"error": "Образец не найден."}, status=404)
@@ -103,7 +103,7 @@ def records(request, sample_id):
     })
 
 
-@staff_api("POST")
+@sample_api("POST")
 @transaction.atomic
 def review(request, body, sample_id):
     if not lead(request.user):
@@ -140,7 +140,7 @@ def review(request, body, sample_id):
     return JsonResponse({"id": target.pk, "state": target.state})
 
 
-@staff_api("GET")
+@sample_api("GET")
 def download(request, sample_id, pk):
     if not 0 < sample_id < 2**63 or not 0 < pk < 2**63:
         return JsonResponse({"error": "Вложение недоступно."}, status=404)

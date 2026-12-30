@@ -5,8 +5,10 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils.timezone import localdate
 
-from .models import Instrument, InstrumentBooking
+from .models import Instrument, InstrumentBooking, InstrumentService
+from .schedule import service_due_count
 
 
 @override_settings(TIME_ZONE="Europe/Moscow")
@@ -69,7 +71,8 @@ class ScheduleTests(TestCase):
         device.save()
         self.book(device)
         data = self.client.get(self.url, {"day": "2030-05-06", "section": "other"}).json()
-        self.assertEqual([s["name"] for s in data["sections"]], ["ПЦР", "Форезы", "Выделение", "Остальные"])
+        self.assertEqual([s["name"] for s in data["sections"]],
+                         ["ПЦР", "Гель-электрофорез", "Выделение ДНК", "Генетические анализаторы"])
         self.assertEqual([b["instrument_id"] for b in data["bookings"]], [device.pk])
         self.assertFalse(self.rows(section="extraction", day="2030-05-06"))
 
@@ -99,3 +102,59 @@ class ScheduleTests(TestCase):
         self.assertEqual(self.client.get(self.url, {"section": "pcr"}).status_code, 401)
         self.client.force_login(get_user_model().objects.create_user("visitor"))
         self.assertEqual(self.client.get(self.url, {"day": "today"}).status_code, 403)
+
+    def test_activity_calendar_includes_legacy_bookings_and_parallel_staff(self):
+        legacy = Instrument.objects.create(name="Прежний прибор", code="OLD", kind="centrifuge")
+        self.book(legacy)
+        params = dict(activity="rna", start_time=self.start.isoformat(),
+                      end_time=(self.start + timedelta(hours=1)).isoformat())
+
+        def post(**extra):
+            return self.client.post(self.url, {**params, **extra}, content_type="application/json")
+
+        for invalid in [dict(checklist=["x"]), dict(checklist=["kits"] * 2),
+                        dict(instrument_id=legacy.pk), dict(activity="unknown")]:
+            self.assertEqual(post(**invalid).status_code, 400)
+        self.assertEqual(post(checklist=["kits"]).status_code, 201)
+        self.assertEqual(post().status_code, 400)
+        self.client.force_login(self.colleague)
+        self.assertEqual(post().status_code, 201)
+        query = {"section": "extraction", "day": "2030-05-06"}
+        self.assertEqual(len(self.rows(**query)), 3)
+        first, second = self.rows(activity="rna", **query)
+        self.assertIsNone(first["instrument_id"])
+        self.assertEqual(first["checklist"], ["kits"])
+        self.assertEqual(second["checklist"], [])
+        self.assertTrue(second["mine"])
+        self.assertFalse(self.rows(section="pcr", day=query["day"]))
+        self.assertEqual(self.client.get(self.url, dict(section="pcr", activity="rna")).status_code, 400)
+
+    def test_service_reminder_on_day_fourteen_and_one_record_per_day(self):
+        instrument = Instrument.objects.create(name="Нанофор", code="QA-5", service_required=True)
+        today = localdate()
+
+        def post(day, **extra):
+            payload = dict(action="service", instrument_id=instrument.pk, performed_on=day.isoformat())
+            return self.client.post(self.url, {**payload, **extra}, content_type="application/json")
+
+        def card():
+            logs = self.client.get(self.url, {"section": "other"}).json()["service"]
+            return next(c for c in logs["cards"] if c["id"] == instrument.pk)
+
+        count = service_due_count()
+        self.assertTrue(card()["due"])
+        self.assertEqual(post(today + timedelta(days=1)).status_code, 400)
+        self.assertEqual(post(today, instrument_id=self.device.pk).status_code, 400)
+        self.assertEqual(post(today, performed_by=self.colleague.pk).status_code, 400)
+        self.assertEqual(post(today - timedelta(days=14)).status_code, 201)
+        self.assertEqual(card()["next"], today.isoformat())
+        self.assertTrue(card()["due"])
+        self.assertEqual(service_due_count(), count)
+        self.assertEqual(post(today).status_code, 201)
+        self.client.force_login(self.colleague)
+        self.assertFalse(post(today).json()["created"])
+        self.assertEqual(InstrumentService.objects.get(instrument=instrument, performed_on=today).performed_by,
+                         self.employee)
+        self.assertEqual(card()["next"], (today + timedelta(days=14)).isoformat())
+        self.assertFalse(card()["due"])
+        self.assertEqual(service_due_count(), count - 1)

@@ -11,8 +11,14 @@ from django.template import engines
 from django.urls import path, reverse
 from lab.models import Audit, Project, Sample, validate_sample_number, validate_sample_series
 
-def can_edit_samples(user):
-    return bool(user.is_active and user.is_staff and (user.is_superuser or user.groups.filter(name__in=('Руководители', 'Исполнители')).exists()))
+def can_edit_samples(user, groups=None):
+    if not user.is_active or not user.is_staff:
+        return False
+    if user.is_superuser:
+        return True
+    if groups is None:
+        groups = user.groups.values_list("name", flat=True)
+    return not {"Руководители", "Исполнители"}.isdisjoint(groups)
 
 class SampleBatchForm(forms.Form):
     series = forms.CharField(label='Серия', min_length=2, max_length=5, validators=[validate_sample_series])
@@ -53,11 +59,20 @@ BATCH_TEMPLATE = '\n{% extends "admin/base_site.html" %}\n{% block content %}\n<
 
 class SampleBatchMixin:
 
+    def has_module_permission(self, request):
+        from samples.access import restricted
+        return not restricted(request.user) and super().has_module_permission(request)
+
+    def has_view_permission(self, request, obj=None):
+        from samples.access import restricted
+        return not restricted(request.user) and super().has_view_permission(request, obj)
+
     def has_add_permission(self, request):
-        return can_edit_samples(request.user)
+        from samples.access import restricted
+        return can_edit_samples(request.user) and not restricted(request.user)
 
     def has_change_permission(self, request, obj=None):
-        return can_edit_samples(request.user)
+        return self.has_add_permission(request)
 
     def has_delete_permission(self, request, obj=None):
         return False

@@ -37,7 +37,7 @@ def setup_backend():
 
     run("-c", "import sys; sys.version_info >= (3, 10) or sys.exit('В backend/.venv нужен Python 3.10 или новее.')")
     check_django = subprocess.run(
-        [str(py), "-m", "django", "--version"], capture_output=True
+        [str(py), "-c", "import django; from PIL import Image"], capture_output=True
     )
     if check_django.returncode:
         run("-m", "pip", "install", "-r", "requirements.txt")

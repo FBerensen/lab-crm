@@ -130,15 +130,15 @@ class ApiTests(TestCase):
                         default_dna_ul=0, default_water_ul=0)
             for i in range(5)
         ])
-        # Сессия, пользователь, реестр, блоки вместе с числом позиций.
-        with self.assertNumQueries(4):
+        # Сессия, пользователь, группы доступа, реестр, блоки вместе с числом позиций.
+        with self.assertNumQueries(5):
             blocks = self.client.get("/api/samples/").json()["blocks"]
         self.assertEqual(len(blocks), 5)
         self.assertEqual(blocks[0]["actor"], self.employee.username)
         self.assertEqual(blocks[0]["wells_count"], 0)
         self.assertEqual(blocks[0]["created_on"], timezone.localdate().isoformat())
 
-    @patch("api.views.export_assay_to_author_folder", side_effect=OSError("private path"))
+    @patch("assays.records.export_assay_to_author_folder", side_effect=OSError("private path"))
     @patch("api.views.calculate_vniir_master_mix", return_value={"balance_ok": True, "rows": []})
     def test_export_failure_rolls_back_record(self, calculate, export):
         self.client.force_login(self.employee)

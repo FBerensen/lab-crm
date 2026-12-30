@@ -10,6 +10,7 @@ from lab.models import MaterialPassport, NatCenterBatch as Batch, Project, Sampl
 from natcenter.registration import _catalog_lookup, _key, _text
 from worklog.modules.expenses import record
 from .modules.batch import can_edit_samples
+from .access import sample_api, visible_samples
 from .modules.projects import add_projects, build_sample, graph_lock
 from .passports import _identity, page_data
 
@@ -54,7 +55,7 @@ def options(request, body=None):
     })
 
 
-@staff_api("POST")
+@sample_api("POST")
 def attach_project(request, body, *, sample_id):
     if not can_edit_samples(request.user):
         return _denied()
@@ -87,13 +88,13 @@ def candidates(request, batch_id):
     }, 10))
 
 
-def _create(body, batch):
+def _create(body, batch, user):
     projects = body.get("projects")
     if not isinstance(projects, list) or not 1 <= len(projects) <= 100:
         raise ValidationError("Выберите хотя бы один проект.")
     parent = None
     if body.get("parent") is not None:
-        parent = Sample.objects.filter(pk=_id(body["parent"])).first()
+        parent = visible_samples(user).filter(pk=_id(body["parent"])).first()
         if not parent or batch:
             raise ValidationError("Проверьте исходную пробу.")
     material = parent.material_passport if parent else None
@@ -112,6 +113,7 @@ def _create(body, batch):
         project=[_id(item) for item in projects], material_passport=material, parent=parent,
         series=_text(body.get("series"), "Серия", 5), number=_text(body.get("number"), "Номер", 20),
         kind=_text(body.get("kind"), "Тип материала", 60),
+        sample_type=_text(body.get("sample_type", ""), "Способ отбора", 16, required=False),
         note=_text(body.get("note", ""), "Примечание", 2000, required=False),
         sampling_location=_text(body.get("sampling_location", ""), "Место отбора", 500, required=False),
         sampling_date=body.get("sampling_date") or None, received_in_lab_date=body.get("received") or None,
@@ -155,7 +157,7 @@ def enroll(request, body):
                 if _key(sample.material_passport.species) != _key(batch.crop):
                     raise ValidationError("Культура в паспорте не совпадает. Проверьте вид и номер ВИР.")
             else:
-                sample = _create(body, batch)
+                sample = _create(body, batch, request.user)
                 record(request.user, sample, {"действие": "Регистрация паспорта", "код": sample.code})
             if batch:
                 updated = Batch.objects.filter(pk=batch.pk, revision=batch.revision, sample=None).update(

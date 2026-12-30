@@ -26,6 +26,19 @@
 .p-filter { margin-bottom: 20px; }
 .p-filter label { flex: 1 1 136px; }
 .p-filter label:first-child { flex: 2 1 225px; }
+.p-catalog .p-tabs { margin: 0 0 14px; }
+.p-catalog-filter { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.p-catalog-filter button { width: 100%; }
+.p-numbers, .p-option-pages { margin-bottom: 16px; }
+.p-numbers summary { cursor: pointer; color: #08695e; font-weight: 600; font-size: 14px; }
+.p-numbers .p-links { max-height: 220px; overflow-y: auto; gap: 7px; }
+.p-numbers .p-btn { padding: 6px 9px; font-size: 13px; }
+@media (max-width: 1000px) {
+  .p-catalog-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .p-catalog-filter { grid-template-columns: minmax(0, 1fr); }
+}
 .p-filter label, .p-form label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; color: #405467; }
 .p-filter :is(input, select), .p-form :is(input:not([type=radio]), select, textarea) {
   display: block; box-sizing: border-box; width: 100%; min-width: 0; min-height: 42px; font: inherit; font-size: 14px;
@@ -57,6 +70,7 @@
 .p-eyebrow { font-size: 11px; font-weight: 650; letter-spacing: 1.5px; color: #91e8d9; text-transform: uppercase; }
 .p-ident { display: grid; gap: 6px; font-size: 13px; }
 .p-ident strong { font-size: 23px; color: #fff; }
+.p-ident .p-code { color: #91e8d9; }
 .p-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; }
 .p-grid, .p-unlinked, .p-history { font-size: 14px; }
 .p-grid h3 { margin-bottom: 0; }

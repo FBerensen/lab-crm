@@ -5,7 +5,7 @@
         <h1>Запись на приборы</h1>
         <div v-if="data" class="subtitle"><UiIcon name="clock" /> Время лаборатории · {{ data.time_zone }}</div>
       </div>
-      <button class="primary" type="button" :disabled="!available.length || loading || (instrument !== '' && !selectedAvailable)" @click="openForm()">
+      <button class="primary" type="button" :disabled="loading || (!extraction && (!available.length || (instrument !== '' && !selectedAvailable)))" @click="openForm()">
         <span aria-hidden="true">＋</span> Новая запись
       </button>
     </header>
@@ -14,9 +14,15 @@
       <button v-for="group in data.sections" :key="group.id" type="button" :aria-pressed="section === group.id"
               @click="chooseSection(group.id)">
         <UiIcon :name="icons[group.id]" /> {{ group.name }}
-        <span :title="'Приборов в разделе · ' + count(group.id)">{{ count(group.id) }}</span>
+        <span :title="(group.id === 'extraction' ? 'Видов работ · ' : 'Приборов · ') + count(group.id)">{{ count(group.id) }}</span>
       </button>
     </nav>
+
+    <button v-if="section !== 'other' && session?.service_due" class="due" type="button" @click="chooseSection('other')">
+      <UiIcon name="clock" /> Требуется отметка о регламентных работах · {{ session.service_due }} <b>Перейти →</b>
+    </button>
+    <ServiceLog v-if="section === 'other' && data?.service" :service="data.service" :today="data.today"
+                @updated="servicePage = 1; load(data.page, true)" @page="servicePage = $event; load(data.page, true)" />
 
     <section class="card schedule" aria-labelledby="schedule-title" :aria-busy="loading">
       <div class="schedule-head">
@@ -38,7 +44,11 @@
         </div>
         <input aria-label="Дата расписания" title="Выбрать дату" type="date" :value="data.day || ''"
                :class="{ chosen: customDay }" @change="chooseDay($event.target.value)" />
-        <select aria-label="Расписание прибора" :value="instrument" @change="chooseInstrument($event.target.value)">
+        <select v-if="extraction" aria-label="Расписание по виду работы" :value="activity" @change="chooseActivity($event.target.value)">
+          <option value="">Все виды работ</option>
+          <option v-for="item in data.activities" :key="item.id" :value="item.id">{{ item.name }}</option>
+        </select>
+        <select v-else aria-label="Расписание прибора" :value="instrument" @change="chooseInstrument($event.target.value)">
           <option value="">Все приборы раздела</option>
           <option v-for="item in instruments" :key="item.id" :value="item.id">{{ instrumentTitle(item) }}</option>
         </select>
@@ -49,15 +59,15 @@
       <template v-else-if="data">
         <div v-if="!rows.length" class="empty">
           <UiIcon name="equipment" />
-          <strong v-if="!instruments.length">В разделе пока нет приборов</strong>
+          <strong v-if="!extraction && !instruments.length">В разделе пока нет приборов</strong>
           <strong v-else>{{ day ? 'На этот день записей нет' : 'Текущих и предстоящих записей нет' }}</strong>
           <span v-if="instrument">Выбран прибор «{{ byId.get(Number(instrument))?.name }}»</span>
-          <button v-if="instrument || day" class="link" type="button" @click="day = ''; chooseSection(section)">Сбросить фильтры</button>
+          <button v-if="instrument || day || activity" class="link" type="button" @click="day = ''; chooseSection(section)">Сбросить фильтры</button>
         </div>
         <table v-else aria-label="Записи сотрудников" class="agenda" :class="{ compact: !showStatus }">
           <thead>
             <tr>
-              <th>Дата и время</th><th>Прибор</th><th>Сотрудник</th><th>Цель записи</th>
+              <th>Дата и время</th><th>{{ extraction ? 'Вид работы' : 'Прибор' }}</th><th>Сотрудник</th><th>{{ extraction ? 'Примечание' : 'Цель записи' }}</th>
               <th v-if="showStatus" class="status-heading">Статус</th>
             </tr>
           </thead>
@@ -67,7 +77,15 @@
                 <strong>{{ row.times }}</strong>
                 <small>{{ row.dates }}</small>
               </td>
-              <td class="device">
+              <td v-if="row.activity" class="device">
+                <button class="device-name" type="button" @click="chooseActivity(row.activity)">{{ row.activity_name }}</button>
+                <details v-if="row.checklist.length" class="supplies">
+                  <summary>Отмечено · {{ row.checklist.length }}</summary>
+                  <small v-for="item in data.supplies.filter(item => row.checklist.includes(item.id))" :key="item.id">✓ {{ item.name }}</small>
+                </details>
+              </td>
+              <td v-else-if="extraction" class="device">{{ row.instrument }}<small>Запись на прибор</small></td>
+              <td v-else class="device">
                 <button class="device-name" type="button" :title="'Все записи прибора ' + row.instrument"
                         @click="chooseInstrument(String(row.instrument_id))">{{ row.instrument }}</button>
                 <small>{{ row.device.room }}<template v-if="row.device.code !== row.instrument"> · {{ row.device.code }}</template></small>
@@ -78,7 +96,7 @@
                   <div><strong>{{ row.name }}</strong><small v-if="row.mine" class="you">Ваша запись</small></div>
                 </div>
               </td>
-              <td class="purpose">{{ row.purpose }}</td>
+              <td class="purpose">{{ row.activity_name === row.purpose ? '—' : row.purpose }}</td>
               <td v-if="showStatus" class="status"><span class="badge" :class="row.state">{{ states[row.state] }}</span></td>
             </tr>
           </tbody>
@@ -95,7 +113,22 @@
       </template>
     </section>
 
-    <section v-if="instruments.length" class="card devices" aria-labelledby="devices-title">
+    <section v-if="extraction && data" class="card devices">
+      <h2>Виды работ</h2>
+      <p class="subtitle">Запись по желанию. Несколько сотрудников могут отметить одно время.</p>
+      <article v-for="item in data.activities" :key="item.id" :class="{ selected: item.id === activity }">
+        <button type="button" class="device-name" @click="chooseActivity(item.id)">{{ item.name }}</button>
+        <div class="actions">
+          <button type="button" class="link" @click="chooseActivity(item.id)">Расписание</button>
+          <button type="button" class="outline" @click="openForm(item.id)">Записаться</button>
+        </div>
+      </article>
+      <details v-if="instruments.length" class="archive">
+        <summary>Оборудование раздела · {{ instruments.length }}</summary>
+        <small v-for="item in instruments" :key="item.id">{{ instrumentTitle(item) }} · {{ item.room }} · {{ item.status_label }}</small>
+      </details>
+    </section>
+    <section v-else-if="instruments.length" class="card devices" aria-labelledby="devices-title">
       <h2 id="devices-title">Приборы раздела <span>{{ instruments.length }}</span></h2>
       <article v-for="item in instruments" :key="item.id" :class="{ selected: item.id === Number(instrument) }">
         <div>
@@ -112,15 +145,18 @@
       </article>
     </section>
     <BookingDialog v-if="draft" :instruments="available" :initial="draft" :time-zone="data.time_zone"
+                   :activities="data.activities" :supplies="data.supplies"
                    @close="draft = null" @created="created" @refresh="load(1, true)" />
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import UiIcon from '../../components/UiIcon.vue'
 import { fetchApi, session } from '../../services/api'
 import BookingDialog from './BookingDialog.vue'
+import ServiceLog from './ServiceLog.vue'
 import { clock, dateText, dayOf, initials, instrumentTitle, period, scheduleUrl, state } from './schedule.js'
 
 const icons = { pcr: 'assays', gels: 'electrophoresis', extraction: 'dna_extraction', other: 'equipment' }
@@ -134,7 +170,12 @@ try {
 watch(showStatus, enabled => {
   try { localStorage.setItem(statusKey, String(enabled)) } catch { /* Выбор действует до закрытия страницы. */ }
 })
-const section = ref('pcr')
+const route = useRoute()
+const router = useRouter()
+const section = ref(Object.hasOwn(icons, route.query.section) ? route.query.section : 'pcr')
+const extraction = computed(() => section.value === 'extraction')
+const activity = ref('')
+const servicePage = ref(1)
 const instrument = ref('')
 const day = ref('')
 const data = shallowRef(null)
@@ -152,7 +193,7 @@ const selectedAvailable = computed(() => available.value.find(i => i.id === Numb
 const rows = computed(() => (data.value?.bookings || []).map(row => ({
   ...row, ...period(row), device: byId.value.get(row.instrument_id), state: state(row, data.value.now),
 })))
-const count = id => devices.value.filter(i => i.section === id).length
+const count = id => id === 'extraction' ? data.value.activities.length : devices.value.filter(i => i.section === id).length
 
 let version = 0
 async function load(page = 1, background = false) {
@@ -161,8 +202,16 @@ async function load(page = 1, background = false) {
   refreshing.value = background
   error.value = ''
   try {
-    const next = await fetchApi(scheduleUrl({ section: section.value, instrument: instrument.value, day: day.value, page }), { silent: true })
-    if (request === version) data.value = next
+    const next = await fetchApi(scheduleUrl({
+      section: section.value, instrument: instrument.value, day: day.value, activity: activity.value, page,
+      servicePage: servicePage.value,
+    }), { silent: true })
+    if (request !== version) return
+    data.value = next
+    if (next.service && session.value) {
+      const due = next.service.cards.filter(i => i.due).length
+      if (session.value.service_due !== due) session.value = { ...session.value, service_due: due }
+    }
   } catch (e) {
     if (request === version) error.value = e.message
   } finally {
@@ -172,6 +221,8 @@ async function load(page = 1, background = false) {
 
 function chooseSection(id) {
   section.value = id
+  servicePage.value = 1
+  activity.value = ''
   instrument.value = ''
   notice.value = ''
   load()
@@ -194,9 +245,19 @@ function showSchedule(id) {
   document.getElementById('schedule-title')?.scrollIntoView({ block: 'start' })
 }
 
-function openForm(id) {
+function chooseActivity(value) {
+  activity.value = value
+  notice.value = ''
+  load()
+  document.getElementById('schedule-title')?.scrollIntoView({ block: 'nearest' })
+}
+
+function openForm(id, purpose = '') {
   draft.value = {
-    instrument_id: id || selectedAvailable.value?.id || available.value[0].id,
+    ...(extraction.value
+      ? { activity: id || activity.value || data.value.activities[0].id }
+      : { instrument_id: id || selectedAvailable.value?.id || available.value[0].id }),
+    purpose,
     day: data.value.day || data.value.today,
     now: data.value.now,
   }
@@ -205,7 +266,8 @@ function openForm(id) {
 function created(booking) {
   draft.value = null
   day.value = dayOf(booking.start_time)
-  instrument.value = String(booking.instrument_id)
+  instrument.value = booking.instrument_id ? String(booking.instrument_id) : ''
+  activity.value = booking.activity || ''
   notice.value = 'Запись создана · ' + dateText(day.value) + ' · ' + period(booking).times
   load()
   document.getElementById('schedule-title')?.scrollIntoView({ block: 'nearest' })
@@ -216,7 +278,14 @@ function refreshVisible() {
   if (!document.hidden && !loading.value && !draft.value) load(data.value?.page || 1, true)
 }
 onMounted(() => {
-  load()
+  load().then(() => {
+    if (!data.value || route.query.book !== '1') return
+    const { purpose, book, ...rest } = route.query
+    if (extraction.value || available.value.length) {
+      openForm(null, typeof purpose === 'string' ? purpose.slice(0, 240) : '')
+    }
+    router.replace({ query: rest })
+  })
   timer = setInterval(refreshVisible, 60000)
   document.addEventListener('visibilitychange', refreshVisible)
 })

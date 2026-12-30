@@ -22,7 +22,11 @@
             <h2 v-if="navigation.length > 1">{{ group.title }}</h2>
             <router-link v-for="item in group.items" :key="item.name" :to="item.path"
                          :class="{ 'router-link-active': item.name === 'microplants' && plantDetail }"
-                         @click="menuOpen = false"><UiIcon :name="item.name" />{{ item.meta.title }}</router-link>
+                         @click="menuOpen = false"><UiIcon :name="item.name" />{{ item.meta.title }}
+              <span v-if="item.name === 'equipment' && session.service_due" class="service-alert" title="Пора провести регламентные работы">
+                ТО · {{ session.service_due }}
+              </span>
+            </router-link>
           </div>
         </nav>
         <div class="account">
@@ -87,7 +91,7 @@ const navigation = computed(() => {
   const collections = ['natcenter', 'samples', 'microplants']
   const operations = ['documents', 'assays', 'electrophoresis', 'dna_extraction', 'solutions']
   return [
-    { title: 'Коллекции', items: visible.filter(item => collections.includes(item.name)) },
+    { title: 'Образцы и коллекции', items: visible.filter(item => collections.includes(item.name)) },
     { title: 'Методы и протоколы', items: visible.filter(item => operations.includes(item.name)) },
     { title: 'Организация работы', items: visible.filter(item => !collections.includes(item.name) && !operations.includes(item.name)) }
   ].filter(group => group.items.length)
@@ -101,3 +105,7 @@ watch(() => route.path, () => {
 </script>
 
 <style src="./workspace.css"></style>
+
+<style scoped>
+.service-alert { margin-left:auto; padding:2px 6px; border-radius:6px; background:#fce5b5; color:#783e07; font-size:12px; white-space:nowrap; }
+</style>

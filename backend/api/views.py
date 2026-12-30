@@ -15,11 +15,12 @@ from django.views.decorators.http import require_GET
 
 from .access import staff_api
 from lab.models import (
-    Project, Task, Sample, Lot, StoragePlace,
+    Project, Task, lead, Lot, StoragePlace,
     PreparationProtocol, Preparation, Autoclaving,
-    LaboratoryProtocol, LaboratoryProtocolRun, SourceBlock,
+    LaboratoryProtocol, LaboratoryProtocolRun,
     WorkLog, ElectrophoresisGel, ElectrophoresisLane,
 )
+from assays.records import form_details, save_restriction, saved_response
 from assays.models import AssaySetup, AssayComponent
 from assays.services import (
     VNIIR_PROTOCOL_PRESETS,
@@ -27,10 +28,11 @@ from assays.services import (
     calculate_vniir_master_mix,
     calculate_annealing_pair,
     calculate_gradient_layout,
-    export_assay_to_author_folder,
 )
-from equipment.models import Instrument, InstrumentBooking
-from equipment.schedule import schedule
+from equipment.models import Instrument
+from electrophoresis.photos import journal
+from samples.access import restricted, visible_blocks, visible_samples
+from equipment.schedule import schedule, schedule_update
 from natcenter.models import NatCenterBatch, NatCenterAliquot, NatCenterStageEvent
 from knowledge.models import KnowledgeArticle
 from lab.worklog6_permissions import can_post
@@ -51,6 +53,7 @@ def healthz_view(request):
 
 @staff_api("GET")
 def api_overview(request):
+    mine = restricted(request.user)
     total_lots = Lot.objects.count()
     low_stock_lots = Lot.objects.filter(quantity__lt=F("reserved") + F("minimum")).count()
     return JsonResponse({
@@ -83,17 +86,17 @@ def api_overview(request):
             },
             {
                 "key": "electrophoresis",
-                "title": "Форезы (Электрофорез)",
+                "title": "Гель-электрофорез",
                 "folder": "backend/electrophoresis/ ↔ frontend/src/modules/electrophoresis/",
                 "count": ElectrophoresisGel.objects.count(),
                 "subtitle": f"Дорожек геля: {ElectrophoresisLane.objects.count()}",
             },
             {
                 "key": "samples",
-                "title": "Образцы, Паспорта ВИР и Блоки 96",
+                "title": "Каталог образцов",
                 "folder": "backend/samples/ ↔ frontend/src/modules/samples/",
-                "count": Sample.objects.count(),
-                "subtitle": f"Планшетов A1–H12: {SourceBlock.objects.count()}",
+                "count": visible_samples(request.user, mine=mine).count(),
+                "subtitle": f"Планшетов A1–H12: {visible_blocks(request.user, mine=mine).count()}",
             },
             {
                 "key": "worklog",
@@ -237,45 +240,12 @@ def api_dna_extraction(request):
 
 @staff_api("GET")
 def api_electrophoresis(request):
-    gels = [
-        {
-            "id": g.pk,
-            "actual_day": g.actual_day.isoformat(),
-            "task": str(g.task),
-            "laboratory_run": str(g.laboratory_run) if g.laboratory_run_id else "—",
-            "buffer_lot": str(g.buffer_lot) if g.buffer_lot_id else "—",
-            "agarose_percent": str(g.agarose_percent),
-            "voltage_v": g.voltage_v,
-            "duration_min": g.duration_min,
-            "marker_name": g.marker_name or "—",
-            "status": g.get_status_display(),
-            "result_summary": g.result_summary,
-            "actor": g.actor.username if g.actor_id else "—",
-            "lanes": [
-                {
-                    "lane_number": lane.lane_number,
-                    "sample": lane.sample.code if lane.sample_id else "Контроль/Маркер",
-                    "is_control": lane.is_control,
-                    "sample_volume_ul": str(lane.sample_volume_ul),
-                    "band_size_bp": lane.band_size_bp or "—",
-                    "quality": lane.get_quality_display(),
-                    "quality_code": lane.quality,
-                    "note": lane.note,
-                }
-                for lane in g.lanes.all()
-            ],
-        }
-        for g in ElectrophoresisGel.objects.select_related(
-            "task", "laboratory_run__protocol", "buffer_lot__production_record__actor", "actor",
-        ).prefetch_related(Prefetch(
-            "lanes", queryset=ElectrophoresisLane.objects.select_related("sample").order_by("lane_number"),
-        )).order_by("-actual_day", "-pk")[:50]
-    ]
-    return JsonResponse({"gels": gels})
+    return journal(request)
 
 
 @staff_api("GET")
 def api_samples(request):
+    mine = restricted(request.user)
     samples = [
         {
             "id": s.pk,
@@ -288,7 +258,7 @@ def api_samples(request):
             "vir_number": s.material_passport.vir_catalogue_number if s.material_passport_id else "—",
             "species": s.material_passport.species if s.material_passport_id else "—",
         }
-        for s in Sample.objects.select_related("storage_place", "material_passport").order_by("series", "number")[:100]
+        for s in visible_samples(request.user, mine=mine).select_related("storage_place", "material_passport").order_by("series", "number")[:100]
     ]
     blocks = [
         {
@@ -301,7 +271,7 @@ def api_samples(request):
             "water_volume_ul": str(b.default_water_ul),
             "wells_count": b.well_count,
         }
-        for b in SourceBlock.objects.select_related("created_by", "storage_place")
+        for b in visible_blocks(request.user, mine=mine).select_related("created_by", "storage_place")
         .annotate(well_count=Count("wells")).order_by("-created_at", "-pk")[:50]
     ]
     return JsonResponse({"samples": samples, "blocks": blocks})
@@ -362,6 +332,8 @@ def api_assays_presets(request):
         for i in Instrument.objects.filter(kind="thermocycler").order_by("pk")
     ]
     return JsonResponse({
+        "today": timezone.localdate().isoformat(),
+        "author": request.user.get_full_name() or request.user.username,
         "presets": presets,
         "default_components": build_default_vniir_components(),
         "thermocyclers": cyclers,
@@ -377,6 +349,11 @@ def form_stock(request, body=None):
 
 @transaction.atomic
 def _save_assay(user, body, *, stock_preview=False):
+    details = form_details(body)
+    if body.get("assay_type") == "restriction":
+        if stock_preview:
+            raise ValidationError("Расход для регистрационного бланка не рассчитывается.")
+        return save_restriction(user, body, details)
     blocks = body.get("blocks_json") or []
     blocks_sum = sum(int(b.get("rxn") or 0) for b in blocks)
     samples_count = blocks_sum if blocks_sum > 0 else int(body.get("samples_count", 96))
@@ -396,8 +373,13 @@ def _save_assay(user, body, *, stock_preview=False):
     if "expense" in body and "form_stock" in body:
         raise ValidationError("Выберите только один источник расхода.")
 
+    axis = body.get("axis_label", "")
+    if axis and (axis not in ("A–H", "1–12") or not Instrument.objects.filter(
+        pk=body.get("instrument_id"), code="EPP-NEW",
+    ).exists()):
+        raise ValidationError("Проверьте обозначение оси и выбранный прибор.")
     assay = AssaySetup(
-        actor=user,
+        **details, actor=user, axis_label=axis,
         assay_type=body.get("assay_type", "pcr"),
         title=body.get("title", "Постановка ПЦР"),
         protocol_preset=body.get("protocol_preset", ""),
@@ -415,7 +397,7 @@ def _save_assay(user, body, *, stock_preview=False):
         primer_3_seq=body.get("primer_3_seq", ""),
         primer_4_seq=body.get("primer_4_seq", ""),
         polymerase_kind=body.get("polymerase_kind", "taq"),
-        annealing_temp_c=Decimal(str(body["annealing_temp_c"])) if body.get("annealing_temp_c") else None,
+        annealing_temp_c=Decimal(str(body["annealing_temp_c"])) if body.get("annealing_temp_c") not in (None, "") else None,
         program_1=body.get("program_1", ""),
         program_2=body.get("program_2", ""),
         program_notes=body.get("program_notes", ""),
@@ -433,13 +415,12 @@ def _save_assay(user, body, *, stock_preview=False):
             final_conc=Decimal(str(row["final_conc"])),
             volume_per_rxn_ul=Decimal(str(row["volume_per_rxn_ul"])),
         )
-    result = {"id": assay.pk, "status": "saved"}
+    result = {}
     if "form_stock" in body:
         result["expense"] = attach_form_stock(user, assay, calc["rows"], body["form_stock"])
     elif "expense" in body:
         result["expense"] = attach_expense(assay, user, body["expense"])
-    result["journal_file_path"] = export_assay_to_author_folder(assay)
-    return JsonResponse(result, status=201)
+    return saved_response(assay, result)
 
 
 @staff_api("GET", "POST")
@@ -458,6 +439,7 @@ def api_assays(request, body=None):
     if request.GET.get("expenses") == "1":
         return JsonResponse({"expenses": available_expenses(request.user)})
     approver = can_post(request.user)
+    supervisor = lead(request.user)
     items = [
         {
             "id": a.pk,
@@ -470,15 +452,19 @@ def api_assays(request, body=None):
             "extra_rxn": a.extra_rxn,
             "effective_reactions": str(a.total_reactions_with_extra),
             "split_tubes": a.split_tubes,
-            "annealing_temp_c": str(a.annealing_temp_c) if a.annealing_temp_c else "—",
+            "annealing_temp_c": str(a.annealing_temp_c) if a.annealing_temp_c is not None else "—",
             "program_1": a.program_1 or "—",
             "instrument": str(a.instrument) if a.instrument_id else "—",
             "actor": a.actor.username if a.actor_id else "—",
-            "journal_file_path": a.journal_file_path,
+            "journal_file_path": a.journal_file_path if supervisor or a.actor_id == request.user.pk else "",
+            "download": (reverse("assay_copy", args=[a.pk]) if a.journal_file_path and
+                         (supervisor or a.actor_id == request.user.pk) else None),
+            "document": ({"crop": a.document.crop, "marker": a.document.marker,
+                          "version": a.document.version} if a.document_id else None),
             "expense": ({"worklog": a.work_expense.worklog_id, "status": a.work_expense.status}
                         if hasattr(a, "work_expense") and (a.actor_id == request.user.pk or approver) else None),
         }
-        for a in AssaySetup.objects.select_related("actor", "instrument", "work_expense").order_by("-actual_day", "-pk")[:50]
+        for a in AssaySetup.objects.select_related("actor", "instrument", "work_expense", "document").order_by("-actual_day", "-pk")[:50]
     ]
     if request.GET.get("history") == "1":
         return JsonResponse({"assays": items})
@@ -524,21 +510,7 @@ def _booking_time(value):
 @staff_api("GET", "POST")
 def api_equipment(request, body=None):
     if request.method == "POST":
-        instrument_id = body.get("instrument_id")
-        if type(instrument_id) is not int or not 0 < instrument_id < 2**63:
-            raise ValidationError("Выберите прибор.")
-        purpose = body.get("purpose", "")
-        if not isinstance(purpose, str) or not purpose.strip():
-            raise ValidationError("Укажите цель записи.")
-        booking = InstrumentBooking.objects.create(
-            instrument_id=instrument_id,
-            user=request.user,
-            start_time=_booking_time(body.get("start_time")),
-            end_time=_booking_time(body.get("end_time")),
-            purpose=purpose.strip(),
-        )
-        return JsonResponse({"id": booking.pk, "status": "booked"}, status=201)
-
+        return schedule_update(request, body, _booking_time)
     return schedule(request)
 
 

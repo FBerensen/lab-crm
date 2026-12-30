@@ -83,8 +83,10 @@ class SampleProjectsField(forms.ModelMultipleChoiceField):
 def set_projects(sample_id,projects,user):
     from lab.sample_batch import can_edit_samples
     from lab.worklog6 import record
+    from samples.access import visible_samples
     if not can_edit_samples(user):raise PermissionDenied
-    graph_lock();sample=Sample.objects.get(pk=sample_id)
+    graph_lock();sample=visible_samples(user).filter(pk=sample_id).first()
+    if not sample:raise PermissionDenied
     ids=validate_candidate(sample,normalize_projects(projects));before=current_ids(sample.pk)
     if before==ids:return False
     _write_memberships(sample,ids)
@@ -94,9 +96,10 @@ def set_projects(sample_id,projects,user):
 @transaction.atomic
 def add_projects(sample_ids,projects,user):
     from lab.sample_batch import can_edit_samples
+    from samples.access import visible_samples
     if not can_edit_samples(user):raise PermissionDenied
     graph_lock();extra=normalize_projects(projects)
-    ids={int(v) for v in sample_ids};samples=list(Sample.objects.filter(pk__in=ids).order_by("pk"))
+    ids={int(v) for v in sample_ids};samples=list(visible_samples(user).filter(pk__in=ids).order_by("pk"))
     if {s.pk for s in samples}!=ids:raise ValidationError("Один из образцов недоступен или удалён.")
     changed=0
     for sample in samples:changed+=set_projects(sample.pk,current_ids(sample.pk)|extra,user)

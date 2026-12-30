@@ -8,10 +8,10 @@ from .services import export_assay_to_author_folder
 class AssayComponentInline(admin.TabularInline):
     model = AssayComponent
     extra = 3
-    fields = ("position", "name", "unit_mode", "stock_conc", "final_conc", "volume_per_rxn_ul", "lot")
+    fields = ("position", "name", "reagent_hint", "unit_mode", "stock_conc", "final_conc", "volume_per_rxn_ul", "lot")
 
 
-@admin.action(description="Сохранить бланк ВНИИР (XLSX) в папку автора")
+@admin.action(description="Сохранить бланк ВИР (XLSX) в папку автора")
 def export_to_author_folder(modeladmin, request, queryset):
     saved = []
     for assay in queryset:
@@ -32,9 +32,13 @@ class AssaySetupAdmin(CaptureAdmin):
     )
     list_filter = ("assay_type", "actual_day", "polymerase_kind", "instrument")
     search_fields = ("title", "protocol_preset", "forward_primer_seq", "reverse_primer_seq", "program_1", "program_2")
-    readonly_fields = ("actor", "created_at", "journal_file_path")
+    readonly_fields = ("document", "actor", "created_at", "journal_file_path")
     inlines = (AssayComponentInline,)
     actions = (export_to_author_folder, export_csv)
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs if lead(request.user) else qs.filter(actor=request.user)
 
     def has_add_permission(self, request):
         return request.user.is_active and request.user.is_staff

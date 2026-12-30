@@ -51,9 +51,12 @@
               <label>Дата поступления<input type="date" v-model="form.received" :max="options.today" /></label>
               <template v-if="!batch && !parent">
                 <label>Культура / вид<input v-model.trim="form.crop" maxlength="120" :required="!!form.vir" /></label>
-                <label>№ ВИР по справочнику<input v-model.trim="form.vir" maxlength="80" placeholder="С ведущими нулями" /></label>
+                <label>Кат. № ВИР<input v-model.trim="form.vir" maxlength="80" placeholder="С ведущими нулями" /></label>
               </template>
               <label>Место отбора<input v-model.trim="form.sampling_location" maxlength="500" /></label>
+              <label>Способ отбора<select v-model="form.sample_type">
+                <option value="">Не указан</option><option value="genotype">Генотип</option><option value="bulk">Bulk-проба</option>
+              </select></label>
               <label>Дата отбора<input type="date" v-model="form.sampling_date" :max="form.received || options.today" /></label>
             </div>
             <label v-if="!parent">Происхождение<input v-model.trim="form.origin" maxlength="2000" /></label>
@@ -89,7 +92,7 @@ const projectTitle = ref('')
 const projectKind = ref('Проект')
 const newProject = ref(false)
 const form = reactive({ series: '', number: '', kind: props.parent ? 'Другое' : 'Коллекционный образец',
-  received: '', sampling_date: '', sampling_location: '', crop: '', vir: '', origin: '', note: '' })
+  received: '', sampling_date: '', sampling_location: '', sample_type: '', crop: '', vir: '', origin: '', note: '' })
 const projects = computed(() => {
   if (props.parent) return props.parent.projects
   return options.value.projects.filter(p => !props.projectFor?.projects.some(current => current.id === p.id))

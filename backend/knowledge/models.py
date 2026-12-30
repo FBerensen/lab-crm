@@ -27,7 +27,7 @@ class KnowledgeArticle(models.Model):
     class Category(models.TextChoices):
         PCR = ("pcr", "ПЦР и праймеры")
         RESTRICTION = ("restriction", "Рестрикция и ферменты")
-        ELECTROPHORESIS = ("electrophoresis", "Форез и детекция")
+        ELECTROPHORESIS = ("electrophoresis", "Гель-электрофорез")
         DNA_EXTRACTION = ("dna_extraction", "Выделение и очистка ДНК")
         EQUIPMENT = ("equipment", "Работа с приборами")
         GENERAL = ("general", "Общие советы и ТБ")
@@ -35,7 +35,7 @@ class KnowledgeArticle(models.Model):
     class ContextModule(models.TextChoices):
         ALL = ("all", "Показывать везде")
         ASSAYS = ("assays", "Постановки ПЦР / рестрикции")
-        ELECTROPHORESIS = ("electrophoresis", "Форезы (Электрофорез)")
+        ELECTROPHORESIS = ("electrophoresis", "Гель-электрофорез")
         DNA_EXTRACTION = ("dna_extraction", "Выделение ДНК")
         NATCENTER = ("natcenter", "Наццентр")
         SOLUTIONS = ("solutions", "Приготовление растворов")

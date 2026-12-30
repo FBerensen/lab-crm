@@ -24,6 +24,7 @@ class MarkerDocument(models.Model):
         CURRENT = "current", "Апробирован"
         ARCHIVED = "archived", "В архиве"
 
+    crop = models.CharField("Культура", max_length=100, blank=True, default="")
     marker = models.CharField("Маркер", max_length=80)
     kind = models.CharField("Направление", max_length=20, choices=Kind.choices)
     version = models.CharField("Версия", max_length=40)
@@ -46,9 +47,9 @@ class MarkerDocument(models.Model):
         verbose_name_plural = "Документы маркеров"
         ordering = ["marker", "kind", "-created_at", "-pk"]
         constraints = [
-            models.UniqueConstraint(fields=["marker", "kind", "version"], name="unique_marker_revision"),
+            models.UniqueConstraint(fields=["crop", "marker", "kind", "version"], name="unique_marker_revision"),
             models.UniqueConstraint(
-                fields=["marker", "kind"], condition=models.Q(state="current"),
+                fields=["crop", "marker", "kind"], condition=models.Q(state="current"),
                 name="one_current_marker_document",
             ),
             models.CheckConstraint(

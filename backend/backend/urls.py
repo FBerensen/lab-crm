@@ -5,6 +5,7 @@ from django.shortcuts import redirect
 from django.urls import include, path
 from api import views as api_views
 from api.access import LabLoginView
+from assays.records import download_copy
 from users.registration import register
 from worklog.consumables import consumables
 from microplants.labels import qr_label
@@ -18,6 +19,8 @@ urlpatterns = [
     path("api/register/", register, name="lab_register"),
     path("api/login/", LabLoginView.as_view(), name="lab_login"),
     path("api/logout/", LogoutView.as_view(next_page="/"), name="lab_logout"),
+    path("api/electrophoresis/", include("electrophoresis.urls")),
+    path("api/assays/<int:pk>/copy/", download_copy, name="assay_copy"),
     path("api/passports/", include("samples.urls")),
     path("api/worklog/<int:work_id>/consumables/", consumables, name="work_consumables"),
     path("api/worklog/form-stock/", api_views.form_stock, name="form_stock"),

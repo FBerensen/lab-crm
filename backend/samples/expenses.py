@@ -12,7 +12,7 @@ from django.urls import path
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
-from api.access import staff_api
+from .access import sample_api
 from lab.lab6b2_services import lock_journal
 from lab.models import Sample, Task, TaskMaterialPlan, WorkExpenseLine, WorkLog
 from lab.sample_projects8a import graph_lock
@@ -127,7 +127,7 @@ def _approve(sample_id, user, body):
     return JsonResponse({"created": post_expense(pk, user)})
 
 
-@staff_api("GET", "POST")
+@sample_api("GET", "POST")
 def expenses(request, body=None, *, sample_id):
     if not 0 < sample_id < 2**63 or not Sample.objects.filter(pk=sample_id).exists():
         return JsonResponse({"error": "Образец не найден."}, status=404)

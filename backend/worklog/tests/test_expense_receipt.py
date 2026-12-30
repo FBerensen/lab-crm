@@ -17,7 +17,7 @@ class ReceiptFixtures(UsageFixtures):
     def setUp(self):
         super().setUp()
         self.enterContext(patch("api.views.calculate_vniir_master_mix", return_value={"balance_ok": True, "rows": []}))
-        self.export = self.enterContext(patch("api.views.export_assay_to_author_folder", return_value="demo.xlsx"))
+        self.export = self.enterContext(patch("assays.records.export_assay_to_author_folder", return_value="demo.xlsx"))
         self.grant(self.executor)
         self.client.force_login(self.executor)
         self.ink = Lot.objects.create(name="Чернила", unit="мл", quantity=Decimal("10"))

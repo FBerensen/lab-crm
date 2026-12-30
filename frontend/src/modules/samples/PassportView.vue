@@ -14,8 +14,12 @@
           <div>{{ [sample?.kind, mainBatch?.crop || sample?.species, mainBatch?.variety].filter(Boolean).join(' · ') }}</div>
         </div>
         <div class="p-ident">
-          <span>Каталожный номер ВИР</span>
-          <strong>{{ mainBatch?.catalog_number || sample?.vir || 'Не указан' }}</strong>
+          <span>Кат. № ВИР</span>
+          <strong>{{ catalogNumber || 'Не указан' }}</strong>
+          <router-link v-if="catalogNumber" class="p-code"
+                       :to="{path:'/samples', query:{vir:catalogNumber, crop:sample?.species || mainBatch?.crop}}">
+            Все пробы этого номера ↗
+          </router-link>
           <span>{{ sample ? sample.recipient ? 'На руках у ' + sample.recipient : sample.location || 'Место не указано' : 'Нет привязки к паспорту' }}</span>
         </div>
       </header>
@@ -37,6 +41,7 @@
               </dl>
               <p v-if="sample.note" class="p-note">{{ sample.note }}</p>
             </section>
+            <PassportPreparation :sample="sample" @changed="load()" />
             <section v-if="sample.batches.length" class="card">
               <h3>Наццентр</h3>
               <IntakeSummary v-for="row in sample.batches" :key="row.id" :row="row" />
@@ -135,6 +140,7 @@ import { fetchApi } from '../../services/api'
 import { formatTime } from '../natcenter/stages'
 import PassportPager from './PassportPager.vue'
 import IntakeSummary from './IntakeSummary.vue'
+import PassportPreparation from './PassportPreparation.vue'
 
 const EnrollDialog = defineAsyncComponent(() => import('./EnrollDialog.vue'))
 const props = defineProps({ target: String, back: Object })
@@ -158,10 +164,11 @@ const modules = {
   history: defineAsyncComponent(() => import('./PassportHistory.vue'))
 }
 const mainBatch = computed(() => sample.value?.batches[0] || intake.value)
+const catalogNumber = computed(() => sample.value?.vir || mainBatch.value?.catalog_number)
 const facts = computed(() => {
   const s = sample.value
-  return [['Вид', s.species], ['№ ВИР в паспорте', s.vir], ['Происхождение', s.origin],
-    ['Тип материала', s.kind], ['Тип пробы', s.type], ['Часть растения', s.plant_part],
+  return [['Культура / вид', s.species], ['Кат. № ВИР', s.vir], ['Происхождение', s.origin],
+    ['Тип материала', s.kind], ['Часть растения', s.plant_part],
     ['Место отбора', s.sampling_location], ['Дата отбора', formatTime(s.sampling_date)],
     ['Получен', formatTime(s.received)]]
 })

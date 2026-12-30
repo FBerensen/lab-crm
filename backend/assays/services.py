@@ -3,10 +3,11 @@ from decimal import Decimal
 from pathlib import Path
 from django.conf import settings
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 
-# Реальный список амплификаторов лаборатории (из бланка ВНИИР им. Н.И. Вавилова)
+# Реальный список амплификаторов лаборатории (из бланка ВИР им. Н.И. Вавилова)
 VNIIR_THERMOCYCLERS = [
     ("Eppendorf", "EPP-OLD", "ПЦР-комната", "cols_1_12", "Eppendorf Mastercycler (градиент по колонкам 1 → 12)"),
     ("Eppendorf new", "EPP-NEW", "ПЦР-комната", "cols_1_12", "Eppendorf Mastercycler new (градиент по колонкам 1 → 12)"),
@@ -17,7 +18,7 @@ VNIIR_THERMOCYCLERS = [
     ("Тетрада", "TETRAD-1", "ПЦР-комната", "rows_a_h", "Bio-Rad DNA Engine Tetrad"),
 ]
 
-# Справочник из 8 рабочих протоколов ВНИИР им. Н.И. Вавилова
+# Справочник из 8 рабочих протоколов ВИР им. Н.И. Вавилова
 VNIIR_PROTOCOL_PRESETS = [
     {
         "key": "vrn_a1c_red",
@@ -185,7 +186,7 @@ def calculate_vniir_master_mix(
     split_tubes: int = 2,
 ) -> dict:
     """
-    Точный расчёт по формулам ВНИИР им. Н.И. Вавилова:
+    Точный расчёт по формулам ВИР им. Н.И. Вавилова:
     - Буфер (x), MgCl2 (mM), dNTPs (mM), Праймеры (µM): vol_1_rxn = (Final * V_rxn) / Stock
     - Taq-полимераза (U/µL → U/rxn): vol_1_rxn = Final / Stock
     - Вода (H2O): vol_1_rxn = (V_rxn - V_dna) - SUM(остальных компонентов)
@@ -399,11 +400,13 @@ def calculate_master_mix(components: list, samples_count: int, controls_count: i
 
 def export_assay_to_author_folder(assay) -> str:
     """
-    Сохраняет электронный дубль бумажного бланка ВНИИР им. Н.И. Вавилова (XLSX с живыми формулами)
+    Сохраняет электронный дубль бумажного бланка ВИР им. Н.И. Вавилова (XLSX с живыми формулами)
     в личную папку автора: media/lab_journals/<username>/<YYYY>/<MM>/<YYYY-MM-DD>_<TYPE>_<id>_<title>.xlsx
     """
     media_root = Path(getattr(settings, "MEDIA_ROOT", settings.BASE_DIR / "media"))
     username = re.sub(r"[^a-zA-Z0-9_.-]", "_", assay.actor.username if assay.actor_id else "unknown")
+    if username in {"", ".", ".."} or (assay.actor_id and username != assay.actor.username):
+        username = f"user_{assay.actor_id}"
     day = assay.actual_day
     target_dir = media_root / "lab_journals" / username / f"{day.year:04d}" / f"{day.month:02d}"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -414,7 +417,59 @@ def export_assay_to_author_folder(assay) -> str:
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Бланк ВНИИР"
+    ws.title = "Бланк ВИР"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1
+    ws.sheet_view.showGridLines = False
+    if assay.assay_type == "restriction":
+        _restriction_sheet(ws, assay)
+    else:
+        _setup_sheet(ws, assay)
+    wb.save(full_path)
+    rel_path = full_path.relative_to(media_root).as_posix()
+    assay.journal_file_path = rel_path
+    assay.save(update_fields=["journal_file_path"])
+    return rel_path
+
+
+def _text(cell, value):
+    """Реквизиты из форм всегда остаются текстом, включая строки со знаком '='."""
+    cell.value = ILLEGAL_CHARACTERS_RE.sub("", str(value)) if value is not None else ""
+    cell.data_type = "s"
+    cell.alignment = Alignment(wrap_text=True, vertical="center")
+
+
+def _reference(assay):
+    doc = assay.document
+    if not doc:
+        return ""
+    return f"{doc.crop or 'Без культуры'} · {doc.marker} · {doc.title} · версия {doc.version}"
+
+
+def _restriction_sheet(ws, assay):
+    ws.column_dimensions["A"].width = 28
+    ws.column_dimensions["B"].width = 62
+    ws.merge_cells("A1:B1")
+    ws["A1"] = "ВИР им. Н.И. Вавилова — Рестрикция"
+    ws["A1"].font = Font(bold=True, color="FFFFFF", size=14)
+    ws["A1"].fill = PatternFill("solid", fgColor="1E3A5F")
+    ws.row_dimensions[1].height = 36
+    for row, (label, value) in enumerate([
+        ("Дата", assay.actual_day.strftime("%d.%m.%Y")),
+        ("Название", assay.title), ("Документ", _reference(assay)),
+        ("Блок / выборка", assay.block_ref), ("Количество проб", assay.samples_count),
+        ("Бумажный экземпляр", assay.paper_ref), ("Примечание", assay.program_notes),
+        ("Исполнитель", assay.actor.get_full_name() or assay.actor.username),
+        ("Подпись", "________________________"),
+    ], 2):
+        ws.cell(row, 1, label).font = Font(bold=True)
+        _text(ws.cell(row, 2), value)
+        ws.row_dimensions[row].height = max(30, min(320, (len(str(value)) // 50 + 1) * 17))
+
+
+def _setup_sheet(ws, assay):
 
     title_fill = PatternFill("solid", fgColor="1E3A5F")
     header_fill = PatternFill("solid", fgColor="334155")
@@ -426,11 +481,14 @@ def export_assay_to_author_folder(assay) -> str:
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
     ws.merge_cells("A1:H1")
-    ws["A1"] = f"ВНИИР им. Н.И. Вавилова — {assay.get_assay_type_display()}: {assay.title}"
+    _text(ws["A1"], f"ВИР им. Н.И. Вавилова — {assay.get_assay_type_display()} · {assay.title}")
     ws["A1"].font = Font(bold=True, color="FFFFFF", size=12)
     ws["A1"].fill = title_fill
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
 
+    ws.merge_cells("A2:I2")
+    _text(ws["A2"], _reference(assay))
+    ws.row_dimensions[2].height = 28
     # 1. Блоки образцов (A4:D13) и 2. Параметры реакции (E4:H13)
     ws["A4"] = "1. БЛОКИ ОБРАЗЦОВ И КОЛИЧЕСТВО РЕАКЦИЙ"
     ws["A4"].font = bold_font
@@ -451,8 +509,8 @@ def export_assay_to_author_folder(assay) -> str:
         row = 6 + i
         b = blocks[i] if i < len(blocks) else {"plate": "", "strips": "", "rxn": 0}
         ws[f"A{row}"] = f"Блок {i + 1}"
-        ws[f"B{row}"] = b.get("plate", "")
-        ws[f"C{row}"] = b.get("strips", "")
+        _text(ws[f"B{row}"], b.get("plate", ""))
+        _text(ws[f"C{row}"], b.get("strips", ""))
         ws[f"D{row}"] = int(b.get("rxn") or 0)
         ws[f"D{row}"].fill = input_fill
 
@@ -477,14 +535,17 @@ def export_assay_to_author_folder(assay) -> str:
     ]
     for r, label, val, unit in params_rows:
         ws[f"E{r}"] = label
-        ws[f"G{r}"] = val
+        if r == 12:
+            _text(ws[f"G{r}"], val)
+        else:
+            ws[f"G{r}"] = val
         ws[f"H{r}"] = unit
         ws[f"G{r}"].fill = auto_fill if str(val).startswith("=") else input_fill
 
     # 3. Таблица Mastermix с живыми Excel-формулами
     ws["A15"] = "3. РАСЧЕТ СОСТАВА ПЦР-СМЕСИ (MASTERMIX)"
     ws["A15"].font = bold_font
-    mm_headers = ["Компонент ПЦР-смеси", "Марка / реагент", "Stock", "Final", "Ед. изм.", "На 1 rxn (µL)", "Общий MM (µL)", "На 1 пробирку (µL)"]
+    mm_headers = ["Компонент ПЦР-смеси", "Марка / реагент", "Stock", "Final", "Ед. изм.", "На 1 rxn (µL)", "Общий MM (µL)", "На 1 пробирку (µL)", "Отметка"]
     for col_idx, text in enumerate(mm_headers, 1):
         c = ws.cell(16, col_idx, text)
         c.fill = header_fill
@@ -497,8 +558,11 @@ def export_assay_to_author_folder(assay) -> str:
     non_water_rows = []
     for idx, comp in enumerate(comps):
         r = start_row + idx
-        ws.cell(r, 1, comp.name)
-        ws.cell(r, 2, comp.reagent_hint or "")
+        _text(ws.cell(r, 1), comp.name)
+        _text(ws.cell(r, 2), comp.reagent_hint)
+        ws.row_dimensions[r].height = 32
+        ws.cell(r, 9, "□").alignment = Alignment(horizontal="center", vertical="center")
+        ws.cell(r, 9).font = Font(size=16)
         ws.cell(r, 3, float(comp.stock_conc))
         ws.cell(r, 4, float(comp.final_conc))
         ws.cell(r, 5, comp.get_unit_mode_display())
@@ -537,53 +601,30 @@ def export_assay_to_author_folder(assay) -> str:
         ws.cell(total_row, 7, f"=SUM(G{start_row}:G{end_row})").font = bold_font
         ws.cell(total_row, 8, f"=SUM(H{start_row}:H{end_row})").font = bold_font
 
-    # 4. Праймеры, программы и 7 амплификаторов ВНИИР
     sec4 = total_row + 2
-    ws[f"A{sec4}"] = "4. ПРАЙМЕРЫ И ПРОГРАММА АМПЛИФИКАЦИИ"
-    ws[f"A{sec4}"].font = bold_font
-    ws[f"E{sec4}"] = "5. АМПЛИФИКАТОР (ОТМЕТКА ПРИБОРА)"
-    ws[f"E{sec4}"].font = bold_font
-
-    primer_lines = [
-        ("Праймер 1 (прямой F):", assay.forward_primer_seq or "—"),
-        ("Праймер 2 (обратный R1):", assay.reverse_primer_seq or "—"),
-        ("Праймер 3 (обратный R2):", assay.primer_3_seq or "—"),
-        ("Праймер 4 (доп.):", assay.primer_4_seq or "—"),
-        ("Температура отжига (Ta):", f"{assay.annealing_temp_c} °C" if assay.annealing_temp_c else "—"),
-        ("Программа амплификации 1:", assay.program_1 or "—"),
-        ("Программа амплификации 2:", assay.program_2 or "—"),
-    ]
-    selected_inst = assay.instrument.name if assay.instrument_id else ""
-    cycler_names = [c[0] for c in VNIIR_THERMOCYCLERS]
-
-    for idx in range(max(len(primer_lines), len(cycler_names))):
-        r = sec4 + 1 + idx
-        if idx < len(primer_lines):
-            ws[f"A{r}"] = primer_lines[idx][0]
-            ws[f"B{r}"] = primer_lines[idx][1]
-        if idx < len(cycler_names):
-            cname = cycler_names[idx]
-            mark = "[ X ]" if selected_inst and cname.lower() in selected_inst.lower() else "[   ]"
-            ws[f"E{r}"] = "Амплификатор:"
-            ws[f"F{r}"] = mark
-            ws[f"G{r}"] = cname
-
-    rem_row = sec4 + max(len(primer_lines), len(cycler_names)) + 2
-    ws[f"A{rem_row}"] = "Примечания (Remarks):"
-    ws[f"B{rem_row}"] = assay.program_notes or (
-        f"Раскапывание: по {assay.mastermix_per_rxn_ul} µL Mastermix + {assay.dna_volume_ul} µL ДНК "
-        f"({assay.dna_conc_ng_ul} ng/µL) = {assay.reaction_volume_ul} µL в лунку."
-    )
-    sig_row = rem_row + 2
-    ws[f"A{sig_row}"] = "Work Carried Out By:"
-    ws[f"B{sig_row}"] = assay.actor.get_full_name() or assay.actor.username
-    ws[f"E{sig_row}"] = "Подпись исполнителя: _________________"
-
-    for col, width in zip("ABCDEFGH", (28, 30, 14, 14, 24, 15, 16, 18)):
+    ws[f"A{sec4}"] = "4. ПРАЙМЕРЫ"
+    ws[f"E{sec4}"] = "5. ПРОГРАММА"
+    ws[f"A{sec4}"].font = ws[f"E{sec4}"].font = bold_font
+    instrument = " · ".join(filter(None, [assay.instrument.name if assay.instrument_id else "", assay.axis_label]))
+    for row, (primer, label, value) in enumerate([
+        (assay.forward_primer_seq, "Программа 1", assay.program_1),
+        (assay.reverse_primer_seq, "Программа 2", assay.program_2),
+        (assay.primer_3_seq, "Ta, °C", assay.annealing_temp_c),
+        (assay.primer_4_seq, "Прибор", instrument),
+    ], sec4 + 1):
+        ws.merge_cells(f"A{row}:D{row}")
+        ws.merge_cells(f"F{row}:I{row}")
+        _text(ws[f"A{row}"], primer)
+        ws[f"E{row}"] = label
+        _text(ws[f"F{row}"], value)
+        ws.row_dimensions[row].height = 26
+    note = sec4 + 6
+    ws[f"A{note}"] = "Примечание"
+    ws.merge_cells(f"B{note}:I{note}")
+    _text(ws[f"B{note}"], assay.program_notes)
+    ws.row_dimensions[note].height = max(46, min(300, (len(assay.program_notes) // 110 + 1) * 17))
+    ws[f"A{note + 2}"] = "Исполнитель"
+    _text(ws[f"B{note + 2}"], assay.actor.get_full_name() or assay.actor.username)
+    ws[f"E{note + 2}"] = "Подпись _________________"
+    for col, width in zip("ABCDEFGHI", (28, 30, 14, 14, 26, 15, 20, 20, 12)):
         ws.column_dimensions[col].width = width
-
-    wb.save(full_path)
-    rel_path = str(full_path.relative_to(media_root))
-    assay.journal_file_path = rel_path
-    assay.save(update_fields=["journal_file_path"])
-    return rel_path

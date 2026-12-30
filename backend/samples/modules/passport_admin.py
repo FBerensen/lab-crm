@@ -10,6 +10,7 @@ from django.utils.html import format_html
 from lab.models import Audit, MaterialPassport, Sample
 from lab.sample_batch import can_edit_samples
 from lab.sample_stage5b_admin import Stage5BBatchForm
+from samples.access import restricted
 
 class MaterialPassportAdmin(admin.ModelAdmin):
     list_display = ("id", "vir_catalogue_number", "species", "origin", "related_samples")
@@ -19,17 +20,17 @@ class MaterialPassportAdmin(admin.ModelAdmin):
     ordering = ("vir_catalogue_number", "pk")
 
     def has_add_permission(self, request):
-        return can_edit_samples(request.user)
+        return can_edit_samples(request.user) and not restricted(request.user)
 
     def has_change_permission(self, request, obj=None):
-        return can_edit_samples(request.user)
+        return self.has_add_permission(request)
 
     def has_delete_permission(self, request, obj=None):
         return False
 
     def has_view_permission(self, request, obj=None):
         sample_admin = self.admin_site._registry[Sample]
-        return bool(can_edit_samples(request.user) or sample_admin.has_view_permission(request))
+        return self.has_add_permission(request) or sample_admin.has_view_permission(request)
 
     def has_module_permission(self, request):
         return self.has_view_permission(request)

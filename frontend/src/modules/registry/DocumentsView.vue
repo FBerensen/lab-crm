@@ -6,11 +6,13 @@
         {{ showForm ? 'Закрыть форму' : 'Добавить версию' }}
       </button>
     </header>
-    <p>Для каждого маркера и направления руководитель выбирает одну апробированную версию. Предыдущая остаётся в архиве.</p>
+    <p>Для каждой культуры, маркера и направления руководитель выбирает одну апробированную версию. Предыдущая остаётся в архиве.</p>
 
     <form v-if="showForm" class="card" @submit.prevent="upload">
       <h3>Электронная копия</h3>
       <div class="fields">
+        <label>Культура<input name="crop" required list="doc-crops" maxlength="100" placeholder="Например, горох" /></label>
+        <datalist id="doc-crops"><option v-for="name in data.crops" :key="name" :value="name" /></datalist>
         <label>Маркер<input name="marker" required maxlength="80" /></label>
         <label>Направление
           <select name="kind" required>
@@ -29,6 +31,12 @@
     <div v-if="message" role="status" class="notice" :class="{ error: failed }">{{ message }}</div>
     <div class="card">
       <form class="filters" role="search" @submit.prevent="load(1)">
+        <label>Культура
+          <select v-model="crop" :disabled="busy" @change="load(1)">
+            <option :value="null">Все культуры</option>
+            <option v-for="name in data.crops" :key="name" :value="name">{{ name || 'Без культуры' }}</option>
+          </select>
+        </label>
         <label>Поиск по маркеру<input type="search" v-model.trim="marker" maxlength="80" /></label>
         <label>Направление
           <select v-model="kind" :disabled="busy" @change="load(1)">
@@ -52,7 +60,7 @@
         <article v-for="doc in data.documents" :key="doc.id">
           <div class="description">
             <div class="tags">
-              <strong>{{ doc.marker }}</strong>
+              <strong>{{ doc.crop || 'Без культуры' }} · {{ doc.marker }}</strong>
               <span>{{ doc.kind }} · версия {{ doc.version }}</span>
               <span class="badge" :class="doc.state">{{ doc.state_label }}</span>
             </div>
@@ -85,6 +93,7 @@ import { fetchApi, postApi } from '../../services/api'
 
 const data = ref({ kinds: [], states: [], documents: [] })
 const showForm = ref(false)
+const crop = ref(null)
 const marker = ref('')
 const state = ref('current')
 const kind = ref('')
@@ -98,6 +107,7 @@ async function load(page, notice = '') {
   failed.value = false
   message.value = notice
   const params = new URLSearchParams({ page, marker: marker.value, state: state.value, kind: kind.value })
+  if (crop.value !== null) params.set('crop', crop.value)
   try {
     data.value = await fetchApi('/api/documents/?' + params)
   } catch (error) {
@@ -115,6 +125,7 @@ async function upload(event) {
   try {
     await postApi('/api/documents/', form)
     showForm.value = false
+    crop.value = null
     marker.value = form.get('marker').trim()
     kind.value = form.get('kind')
     state.value = 'draft'

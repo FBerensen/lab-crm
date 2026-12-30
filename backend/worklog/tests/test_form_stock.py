@@ -28,7 +28,7 @@ class FormStockFixture:
         self.rows = [line("Чернила", "1250")]
         self.enterContext(patch("api.views.build_default_vniir_components", return_value=[]))
         self.enterContext(patch("api.views.calculate_vniir_master_mix", return_value={"balance_ok": True, "rows": self.rows}))
-        self.export = self.enterContext(patch("api.views.export_assay_to_author_folder", return_value="demo.xlsx"))
+        self.export = self.enterContext(patch("assays.records.export_assay_to_author_folder", return_value="demo.xlsx"))
         user = get_user_model().objects
         self.lead = user.create_user("print-lead", is_staff=True, is_superuser=True)
         self.employee = user.create_user("print-worker", is_staff=True)

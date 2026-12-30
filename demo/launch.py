@@ -114,17 +114,42 @@ def populate():
             quantity=32, actor=manager, comment="Учебная запись",
         )
         volume.participants.add(*team[:2])
+        demo_documents(manager)
         demo_passports(manager, today)
         demo_microplants(manager, today)
         demo_bookings(manager)
     return manager
 
 
+def demo_documents(manager):
+    from io import BytesIO
+    from django.core.files.base import ContentFile
+    from django.utils import timezone
+    from openpyxl import Workbook
+    from registry.models import MarkerDocument
+
+    for kind, crop, marker in [
+        ("pcr", "Горох", "ДЕМО-01"), ("pcr", "Горох", "ДЕМО-02"),
+        ("pcr", "Пшеница", "ДЕМО-01"), ("restriction", "Горох", "ДЕМО-01"),
+    ]:
+        book = Workbook()
+        book.active.append(["Учебная карточка. Только для проверки справочника."])
+        book.active.append([crop, marker, MarkerDocument.Kind(kind).label])
+        content = BytesIO()
+        book.save(content)
+        filename = f"{crop}_{marker}_{kind}.xlsx"
+        MarkerDocument.objects.create(
+            crop=crop, marker=marker, kind=kind, version="1", title="Учебная карточка",
+            file=ContentFile(content.getvalue(), name=filename), original_name=filename,
+            author=manager, state="current", reviewed_at=timezone.now(), reviewer=manager,
+        )
+
+
 def demo_bookings(manager):
     """Примеры в отдельной временной базе, в том числе одна текущая запись."""
     from django.contrib.auth.models import User
     from django.utils import timezone
-    from equipment.models import Instrument, InstrumentBooking
+    from equipment.models import Instrument, InstrumentBooking, InstrumentService
 
     maria = User.objects.create_user("demo-tech", first_name="Мария", last_name="Тестова", is_staff=True)
     alexey = User.objects.create_user("demo-lab", first_name="Алексей", last_name="Примеров", is_staff=True)
@@ -144,14 +169,23 @@ def demo_bookings(manager):
         ("C1000-1", alexey, tomorrow, 60, "Проект «Архив»"),
         ("GEL-1", alexey, base + timedelta(minutes=30), 60, "Учебная группа"),
         ("GEL-1", maria, tomorrow, 90, "Занятие для стажёров"),
-        ("CF-1", maria, base + timedelta(minutes=90), 60, "Проект «Коллекция»"),
-        ("ND-1", manager, tomorrow, 30, "Проект «Архив»"),
         ("NANOFOR-05", alexey, tomorrow + timedelta(hours=2), 90, "Учебная группа"),
     ]:
         InstrumentBooking.objects.create(
             instrument=devices[code], user=user, start_time=start,
             end_time=start + timedelta(minutes=minutes), purpose=purpose,
         )
+    InstrumentBooking.objects.create(
+        activity='dna', user=maria, start_time=base + timedelta(minutes=90),
+        end_time=base + timedelta(minutes=150), purpose='Проект «Коллекция»', checklist=['nitrogen'],
+    )
+    InstrumentBooking.objects.create(
+        activity='fixation', user=manager, start_time=tomorrow,
+        end_time=tomorrow + timedelta(minutes=30), purpose='Проект «Архив»',
+    )
+    InstrumentService.objects.create(
+        instrument=devices['NANOFOR-05'], performed_by=manager, performed_on=now.date() - timedelta(days=14),
+    )
 
 
 def demo_microplants(manager, today):
@@ -191,7 +225,7 @@ def demo_passports(manager, today):
     from django.utils import timezone
     from lab.models import (
         Lot, MaterialPassport, Movement, NatCenterBatch, Project, Sample, SampleCustody, SampleRecord, StoragePlace,
-        Task, TaskMaterialPlan, WorkLog,
+        Task, TaskMaterialPlan, WorkLog, ElectrophoresisGel, ElectrophoresisLane, SourceBlock, SourceBlockWell,
     )
 
     project = Project.objects.create(title="Коллекция Наццентра", kind="Госзадание", manager=manager)
@@ -223,6 +257,12 @@ def demo_passports(manager, today):
     SampleRecord.objects.create(sample=first, text="Уточнено происхождение образца.", author=manager)
     task = Task.objects.create(project=project, title="Проверка маркировки", owner=manager, reviewer=manager, due=today)
     task.samples.add(*samples[:5])
+    gel = ElectrophoresisGel.objects.create(task=task, actor=manager, status="completed")
+    ElectrophoresisLane.objects.create(gel=gel, lane_number=1, sample=first)
+    block = SourceBlock.objects.create(name="Учебный блок", created_by=manager, updated_by=manager,
+                                       default_dna_ul=0, default_water_ul=0)
+    SourceBlockWell.objects.create(block=block, row="A", column=1, sample=first, dna_ul=0, water_ul=0,
+                                   created_by=manager, updated_by=manager)
     work = WorkLog.objects.create(task=task, actor=manager, operation="Маркировка коробок", detail="Учебная запись")
     work.samples.add(*samples[:2])
     lot = Lot.objects.create(code="DEMO-LABEL", name="Этикетки", unit="шт", quantity=Decimal("60"))
@@ -268,7 +308,7 @@ def application(user, entry):
         return redirect("/microplants" if settings.LAB_DEMO_WIFI else "/natcenter?tab=stats")
 
     page = (DIST / "index.html").read_text(encoding="utf-8").replace('<div id="app">', (
-        '<div style="background:#fff0c7;color:#583509;text-align:center;padding:9px;font-size:14px">'
+        '<div class="demo-notice" style="background:#fff0c7;color:#583509;text-align:center;padding:9px;font-size:14px">'
         '<b>Демоверсия</b> · Данные вымышлены. При закрытии программы изменения сбросятся.</div>'
         '<div id="app">'
     ))
@@ -471,6 +511,9 @@ def check(base, entry, phone_origin=""):
     assert json.loads(get("api/equipment/?section=gels&day=tomorrow"))["total"] >= 1
     assert json.loads(get("api/equipment/?section=extraction"))["total"] == 2
     assert json.loads(get("api/equipment/?section=other"))["total"] == 1
+    assert session["service_due"] == 1
+    assert json.loads(get("api/documents/?catalogue=1&kind=pcr"))["crops"] == ["Горох", "Пшеница"]
+    assert json.loads(get("api/electrophoresis/"))["gels"][0]["can_upload"]
     plants = json.loads(get("api/microplants/"))
     assert plants["total"] == 6
     token = plants["rows"][0]["token"]

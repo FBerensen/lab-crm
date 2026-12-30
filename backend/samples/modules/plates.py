@@ -9,7 +9,9 @@ from lab.worklog6 import record
 UNSET=object()
 
 def authorise(user):
-    if not (user and user.is_active and user.is_staff and can_edit_samples(user)):raise PermissionDenied
+    from samples.access import restricted
+    if not (user and user.is_active and user.is_staff and can_edit_samples(user)) or restricted(user):
+        raise PermissionDenied
 
 def check_revision(block,expected):
     if isinstance(expected,bool) or not isinstance(expected,int) or expected!=block.revision:

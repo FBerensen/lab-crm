@@ -1,12 +1,28 @@
 <template>
   <div class="vniir-page">
-    <!-- Панель управления над бланком (скрывается при печати) -->
+    <header class="mode-bar no-print">
+      <h1>ПЦР и рестрикция</h1>
+      <div class="segmented" role="group" aria-label="Вид бланка">
+        <button v-for="(label, key) in modes" :key="key" :aria-pressed="kind === key" @click="kind = key">{{ label }}</button>
+      </div>
+    </header>
+    <div v-if="offerBooking" class="booking-offer no-print" role="status">
+      <strong>{{ bookingId ? 'Запись по бланку №' + bookingId : 'Перейти к записи на приборы?' }}</strong>
+      <router-link :to="bookingLink('pcr')" :target="bookingId ? '_self' : '_blank'">ПЦР</router-link>
+      <router-link :to="bookingLink('gels')" :target="bookingId ? '_self' : '_blank'">Гель-электрофорез</router-link>
+      <button class="tb-btn" @click="offerBooking = false">Позже</button>
+    </div>
+    <ProtocolPicker v-for="(_, key) in modes" v-show="kind === key" :key="key" v-model="documents[key]"
+                    :kind="key" class="no-print" />
+    <RestrictionRecord v-show="kind === 'restriction'" :author="authorSign" :today="today" :document="documents.restriction"
+                       @saved="afterRecord" @print="printBlank" />
+    <section v-show="kind === 'pcr'">
     <div class="toolbar no-print">
       <div class="toolbar-row">
         <div class="toolbar-group">
-          <label><strong>Пресет ВНИИР:</strong></label>
+          <label><strong>Шаблон ВИР</strong></label>
           <select v-model="selectedPresetKey" @change="applyPreset" class="tb-select">
-            <option value="">— Выбрать из справочника (8 протоколов) —</option>
+            <option value="">Ранее сохранённые шаблоны без культуры</option>
             <option v-for="p in presets" :key="p.key" :value="p.key">
               {{ p.title }} ({{ p.buffer_hint }})
             </option>
@@ -26,79 +42,53 @@
           >
             3 праймера
           </button>
-          <button @click="showTaCalc = !showTaCalc" class="tb-btn">
-            🌡️ {{ showTaCalc ? 'Скрыть' : 'Калькулятор Ta и градиента' }}
-          </button>
+          <button v-if="!showTaCalc" @click="showTaCalc = true" class="tb-btn">Tm и Ta</button>
         </div>
 
         <div class="toolbar-group">
-          <button @click="printBlank" class="tb-btn">🖨️ Печать</button>
+          <button @click="printBlank" class="tb-btn" :disabled="labelMismatch">Печать</button>
           <label for="stock-mode"><strong>Склад</strong></label>
           <select id="stock-mode" v-model="stockMode" class="tb-select" :disabled="saving" @change="expenseId = null; saveMessage = ''">
             <option value="auto">Из расчёта</option>
             <option value="log">По журналу</option>
             <option value="none">Без списания</option>
           </select>
-          <button v-if="stockMode === 'none'" @click="saveAssay()" :disabled="!balanceOk || saving" class="tb-btn tb-btn-save">
-            💾 Сохранить в папку автора (.xlsx)
+          <button v-if="stockMode === 'none'" @click="saveAssay()" :disabled="!canSave || saving" class="tb-btn tb-btn-save">
+            Сохранить в папку автора (.xlsx)
           </button>
         </div>
       </div>
 
-      <FormStock v-if="stockMode === 'auto'" :get-form="formPayload" :source="stockSource" :ready="balanceOk"
+      <FormStock v-if="stockMode === 'auto'" :get-form="formPayload" :source="stockSource" :ready="canSave"
                  :saving="saving" :receipt="receipt" @issue="saveAssay(null, $event)" @restart="receipt = null; saveMessage = ''" />
-      <ExpenseChoice v-if="stockMode === 'log'" v-model:work-id="expenseId" :saving="saving" :ready="balanceOk" @issue="saveAssay" />
+      <ExpenseChoice v-if="stockMode === 'log'" v-model:work-id="expenseId" :saving="saving" :ready="canSave" @issue="saveAssay" />
       <div v-if="saveMessage" class="save-banner" role="status" :class="{ 'save-error': saveMessage.startsWith('❌') }">
-        {{ saveMessage }}
+        {{ saveMessage }} <a v-if="download" :href="download" download>Скачать XLSX</a>
       </div>
     </div>
 
     <!-- Выдвижной блок калькулятора Ta и градиента C1000 / Eppendorf (скрывается при печати) -->
     <div v-if="showTaCalc" class="ta-drawer no-print">
-      <div class="ta-grid">
+      <div class="mode-bar">
+        <strong>Температура плавления (Tm) и температура отжига (Ta)</strong>
+        <button class="tb-btn" @click="showTaCalc = false">Скрыть</button>
+      </div>
+      <p>Оценка Tm относится к каждому праймеру отдельно. В бланк вносится Ta из вашего документа.
+        Поправки для конкретных полимераз лаборатории не подтверждены.</p>
+      <div class="ta-grid" @input="taResult = null">
         <div>
-          <label>Праймер F (5'→3')</label>
-          <input v-model="taForm.forward" placeholder="ATGCGTACGTAGCTAGCTAG" />
+          <label for="tm-f">Праймер F (5'→3')</label>
+          <input id="tm-f" v-model="taForm.forward" />
         </div>
         <div>
-          <label>Праймер R (5'→3')</label>
-          <input v-model="taForm.reverse" placeholder="CGTAGCTAGCTACGTACGTA" />
-        </div>
-        <div>
-          <label>Полимераза</label>
-          <select v-model="taForm.polymerase">
-            <option value="taq">Стандартная Taq</option>
-            <option value="q5">Q5 High-Fidelity</option>
-            <option value="phusion">Phusion</option>
-          </select>
-        </div>
-        <div>
-          <label>Амплификатор для градиента</label>
-          <select v-model="taForm.cycler_type">
-            <option value="c1000">C1000-1 / C1000-2 (ряды A → H)</option>
-            <option value="eppendorf">Eppendorf (колонки 1 → 12)</option>
-          </select>
+          <label for="tm-r">Праймер R (5'→3')</label>
+          <input id="tm-r" v-model="taForm.reverse" />
         </div>
       </div>
-      <div style="margin-top: 8px; display: flex; gap: 8px;">
-        <button @click="calcTaAndGradient" class="tb-btn tb-btn-active">Рассчитать Ta и градиент</button>
-        <button v-if="taResult?.pair?.recommended_ta_c" @click="applyTaToBlank" class="tb-btn">
-          ↓ Подставить Ta ({{ taResult.pair.recommended_ta_c }} °C) в бланк
-        </button>
-      </div>
+      <button :disabled="!taForm.forward || !taForm.reverse" @click="showMeltingEstimate" class="tb-btn tb-btn-active">Показать оценку Tm</button>
       <div v-if="taResult" class="ta-result">
-        <div>
-          <strong>F:</strong> {{ taResult.pair.forward.length }} нт, GC {{ taResult.pair.forward.gc_percent }}%, Tm {{ taResult.pair.forward.tm_c }} °C &nbsp;|&nbsp;
-          <strong>R:</strong> {{ taResult.pair.reverse.length }} нт, GC {{ taResult.pair.reverse.gc_percent }}%, Tm {{ taResult.pair.reverse.tm_c }} °C &nbsp;|&nbsp;
-          <strong style="color: #0369a1;">Рекомендуемая Ta: {{ taResult.pair.recommended_ta_c }} °C</strong>
-        </div>
-        <div v-for="w in taResult.pair.warnings" :key="w" style="color: #b45309; font-size: 12px;">⚠️ {{ w }}</div>
-        <div class="grad-zones">
-          <div v-for="z in taResult.gradient.zones" :key="z.zone" class="grad-cell">
-            <div style="font-size: 10px; color: #64748b;">{{ z.zone }}</div>
-            <strong>{{ z.temp_c }} °C</strong>
-          </div>
-        </div>
+        <strong>Tm праймера F</strong> {{ taResult.pair.forward.tm_c }} °C ·
+        <strong>Tm праймера R</strong> {{ taResult.pair.reverse.tm_c }} °C
       </div>
     </div>
 
@@ -106,17 +96,43 @@
       <ContextualTips module="assays" />
     </div>
 
-    <!-- ======================= БЛАНК ВНИИР им. Н.И. Вавилова ======================= -->
+    <div class="toolbar no-print">
+      <div class="form-details">
+        <label>Название буфера<input v-model.trim="bufferName" list="brands" maxlength="160" placeholder="Марка или своё название" /></label>
+        <label>Маркировка буфера
+          <select v-model="bufferLabel">
+            <option value="">Не указана</option>
+            <option>5×</option><option>10×</option>
+          </select>
+        </label>
+        <label>Название dNTPs<input v-model.trim="dntpName" list="brands" maxlength="160" placeholder="Марка или своё название" /></label>
+        <datalist id="brands"><option v-for="brand in brands" :key="brand" :value="brand" /></datalist>
+        <label>Прибор для бланка
+          <select v-model="setupForm.instrument_id" @change="axis = ''">
+            <option :value="null">Без отметки</option>
+            <option v-for="item in thermocyclers" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
+        </label>
+        <label v-if="instrument?.code === 'EPP-NEW'">Обозначение оси
+          <select v-model="axis"><option value="">Не указано</option><option>1–12</option><option>A–H</option></select>
+        </label>
+      </div>
+      <p v-if="labelMismatch" class="label-warning" role="alert">Маркировка не совпадает с данными строки буфера. Сверьте запись перед печатью и сохранением.</p>
+      <small v-else>Маркировка и ось сохраняются как подписи. Они не меняют расчёт. Бронь оформляется отдельно.</small>
+    </div>
     <div class="vniir-sheet">
-      <!-- Шапка: ВНИИР им. Н.И. Вавилова | Date: [16.10.2026] -->
       <div class="sheet-header">
-        <div class="sheet-org">ВНИИР им. Н.И. Вавилова</div>
+        <div class="sheet-org">ВИР им. Н.И. Вавилова</div>
         <div class="sheet-date-box">
-          <span class="date-label">Date:</span>
-          <input v-model="blankDate" class="cell-yellow cell-center cell-bold date-input" />
+          <span class="date-label">Дата</span>
+          <input v-model="blankDate" type="date" :max="today" aria-label="Дата постановки" class="cell-yellow cell-center cell-bold date-input" />
         </div>
       </div>
 
+      <p v-if="documents.pcr" class="paper-reference">
+        {{ documents.pcr.crop || 'Без культуры' }} · {{ documents.pcr.marker }} · {{ documents.pcr.title }} · версия {{ documents.pcr.version }}
+      </p>
+      <p v-if="instrument">Прибор · {{ instrument.name }} {{ axis }}</p>
       <!-- 1. Блоки образцов (6 строк + Дополнительно) -->
       <table class="blocks-table">
         <tbody>
@@ -156,6 +172,7 @@
               <th class="col-unit italic">µL</th>
               <th class="col-total cell-right">{{ totalRxn }}</th>
               <th class="col-tube italic" style="text-align: left; padding-left: 6px;">rxn</th>
+              <th rowspan="2" class="check-heading">Внесено</th>
             </tr>
             <tr class="pcr-head-sub">
               <td colspan="4" class="no-border"></td>
@@ -170,6 +187,7 @@
             <tr v-for="(row, idx) in computedRows" :key="idx">
               <td class="cell-border italic-bold">
                 <input v-model="setupForm.components[idx].name" class="name-input italic-bold" />
+                <small v-if="idx === 0 || idx === 2" class="brand">{{ idx === 0 ? bufferInfo : dntpName }}</small>
               </td>
               <td class="cell-border" :class="{ 'cell-stock-bg': row.unit_mode !== 'water' }">
                 <div v-if="row.unit_mode !== 'water'" class="num-inline">
@@ -202,6 +220,7 @@
               <td class="cell-border italic cell-center">µL</td>
               <td class="cell-border cell-right">{{ formatNum(row.total_volume_ul, 2) }}</td>
               <td class="cell-border cell-grey cell-right">{{ formatNum(row.per_tube_volume_ul, 2) }}</td>
+              <td class="cell-border cell-center"><span class="paper-check"></span></td>
             </tr>
             <tr class="total-row">
               <td class="cell-border-bold">Итого Mastermix</td>
@@ -211,6 +230,7 @@
               <td class="cell-border-bold italic cell-center">µL</td>
               <td class="cell-border-bold cell-right">{{ formatNum(totalMmSum, 2) }}</td>
               <td class="cell-border-bold cell-grey cell-right">{{ formatNum(totalPerTubeSum, 2) }}</td>
+              <td></td>
             </tr>
           </tbody>
         </table>
@@ -245,81 +265,54 @@
         </table>
       </div>
 
-      <!-- 4. Нижняя часть: Праймеры / Программы (слева) и Амплификаторы (справа) -->
+      <div class="segmented no-print" role="group" aria-label="Поля бланка">
+        <button :aria-pressed="detailTab === 'primers'" @click="detailTab = 'primers'">Праймеры</button>
+        <button :aria-pressed="detailTab === 'program'" @click="detailTab = 'program'">Программа</button>
+      </div>
       <div class="bottom-grid">
-        <!-- Левая колонка -->
-        <div class="primers-col">
-          <div class="field-row">
-            <span class="field-lbl">Праймер:</span>
-            <input v-model="setupForm.forward_primer_seq" class="cell-yellow cell-center field-box" />
-          </div>
-          <div class="field-row">
-            <span class="field-lbl">Праймер:</span>
-            <input v-model="setupForm.reverse_primer_seq" class="cell-yellow cell-center field-box" />
-          </div>
-          <div class="field-row">
-            <span class="field-lbl">Праймер:</span>
-            <input v-model="setupForm.primer_3_seq" class="cell-yellow cell-center field-box" />
-          </div>
-          <div class="field-row">
-            <span class="field-lbl">Праймер:</span>
-            <input v-model="setupForm.primer_4_seq" class="cell-yellow cell-center field-box" />
-          </div>
-          <div class="field-row">
-            <span class="field-lbl">Annealing Temp.:</span>
-            <input v-model="annealingText" class="cell-yellow cell-center field-box" />
-          </div>
-          <div class="field-row">
-            <span class="field-lbl">Программа-1:</span>
-            <input v-model="setupForm.program_1" class="cell-yellow cell-center field-box" />
-          </div>
-          <div class="field-row">
-            <span class="field-lbl">Программа-2:</span>
-            <input v-model="setupForm.program_2" class="cell-yellow cell-center field-box" />
-          </div>
+        <div :class="{ 'inactive-tab': detailTab !== 'primers' }">
+          <label class="field-row" v-for="(key, idx) in primerFields" :key="key">
+            <span class="field-lbl">Праймер {{ idx + 1 }}</span>
+            <input v-model="setupForm[key]" maxlength="160" class="cell-yellow cell-center field-box" />
+          </label>
         </div>
-
-        <!-- Правая колонка: 7 амплификаторов ВНИИР с квадратными чекбоксами -->
-        <div class="cyclers-col">
-          <div
-            v-for="(cname, idx) in cyclerList"
-            :key="cname"
-            class="cycler-row"
-            @click="selectCycler(cname)"
-          >
-            <span class="cycler-prefix">{{ idx < 4 ? 'Амплификатор:' : '' }}</span>
-            <span class="cycler-checkbox">
-              <span v-if="selectedCyclerName === cname">✓</span>
-            </span>
-            <span class="cycler-name">{{ cname }}</span>
-          </div>
+        <div :class="{ 'inactive-tab': detailTab !== 'program' }">
+          <label class="field-row">
+            <span class="field-lbl">Ta, °C</span>
+            <input v-model="annealingText" type="number" step="any" class="cell-yellow cell-center field-box" />
+          </label>
+          <label class="field-row" v-for="i in [1, 2]" :key="i">
+            <span class="field-lbl">Программа {{ i }}</span>
+            <input v-model="setupForm['program_' + i]" maxlength="120" class="cell-yellow cell-center field-box" />
+          </label>
         </div>
       </div>
-
-      <!-- 5. Remarks -->
       <div class="remarks-row">
-        <span class="remarks-lbl">Remarks:</span>
-        <textarea v-model="setupForm.program_notes" rows="3" class="remarks-box"></textarea>
+        <span class="remarks-lbl">Примечание</span>
+        <textarea v-model="setupForm.program_notes" rows="3" maxlength="2000" class="remarks-box no-print"></textarea>
+        <span class="note-on-paper">{{ setupForm.program_notes }}</span>
       </div>
 
       <!-- 6. Work Carried Out By -->
       <div class="author-row">
-        <span class="author-lbl">Work Carried Out By:</span>
-        <input v-model="authorSign" class="cell-yellow cell-center cell-bold author-box" />
+        <span class="author-lbl">Исполнитель</span>
+        <input :value="authorSign" readonly class="cell-yellow cell-center cell-bold author-box" />
       </div>
     </div>
 
-    <!-- Журнал сохранённых постановок под бланком (скрывается при печати) -->
+    </section>
+
+    <p v-if="historyWarning" role="status" class="no-print">{{ historyWarning }}</p>
     <div class="history-card no-print" v-if="assays.length">
-      <h3 style="margin-top: 0;">📂 Сохранённые бланки в папке автора ({{ assays.length }})</h3>
+      <h3 style="margin-top: 0;">Последние бланки ({{ assays.length }})</h3>
       <table>
         <thead>
           <tr>
             <th>ID</th>
             <th>Дата</th>
-            <th>Название / Маркер</th>
-            <th>Реакций (проб.)</th>
-            <th>Программа</th>
+            <th>Бланк и версия</th>
+            <th>Проб</th>
+            <th>Исполнитель</th>
             <th>Амплификатор</th>
             <th>Файл в папке автора</th>
           </tr>
@@ -328,12 +321,15 @@
           <tr v-for="a in assays" :key="a.id">
             <td>#{{ a.id }}</td>
             <td>{{ a.actual_day }}</td>
-            <td><strong>{{ a.title }}</strong></td>
-            <td>{{ a.effective_reactions }} (÷{{ a.split_tubes }})</td>
-            <td>{{ a.program_1 }}</td>
+            <td><strong>{{ a.title }}</strong> · {{ modes[a.assay_type] || a.assay_type_label }}
+              <div v-if="a.document">{{ a.document.crop || 'Без культуры' }} · {{ a.document.marker }} · {{ a.document.version }}</div>
+              <div v-if="a.program_1 !== '—'">{{ a.program_1 }}</div>
+            </td>
+            <td>{{ a.samples_count }}</td>
+            <td>{{ a.actor }}</td>
             <td>{{ a.instrument }}</td>
             <td>
-              <code>{{ a.journal_file_path || '—' }}</code>
+              <a v-if="a.download" :href="a.download" download>Скачать XLSX</a><span v-else>—</span>
               <div v-if="a.expense">
                 <router-link :to="{ name: 'worklog', query: { expense: a.expense.worklog } }">
                   Журнал №{{ a.expense.worklog }} · {{ a.expense.status === 'posted' ? 'Списано' : 'На подтверждении' }}
@@ -351,6 +347,8 @@
 import { ref, reactive, computed, onMounted, defineAsyncComponent } from 'vue'
 import { fetchApi, postApi } from '../../services/api'
 import ContextualTips from '../../components/ContextualTips.vue'
+import ProtocolPicker from './ProtocolPicker.vue'
+import RestrictionRecord from './RestrictionRecord.vue'
 import FormStock from './FormStock.vue'
 const ExpenseChoice = defineAsyncComponent(() => import('./ExpenseChoice.vue'))
 
@@ -368,36 +366,44 @@ const taResult = ref(null)
 const saveMessage = ref('')
 const saving = ref(false)
 
-const today = new Date()
-const blankDate = ref(
-  `${String(today.getDate()).padStart(2, '0')}.${String(today.getMonth() + 1).padStart(2, '0')}.${today.getFullYear()}`
-)
-const annealingText = ref('1. 55  2. 58  3. 60')
-const authorSign = ref('A.N.')
-const selectedCyclerName = ref('C1000-1')
-
-const cyclerList = [
-  'Eppendorf',
-  'Eppendorf new',
-  'Eppendorf new left',
-  'Perkin Elmer',
-  'C1000-1',
-  'C1000-2',
-  'Тетрада'
-]
+const today = ref('')
+const blankDate = ref('')
+const annealingText = ref('')
+const authorSign = ref('')
+const modes = { pcr: 'ПЦР', restriction: 'Рестрикция' }
+const kind = ref('pcr')
+const documents = reactive({ pcr: null, restriction: null })
+const detailTab = ref('primers')
+const primerFields = ['forward_primer_seq', 'reverse_primer_seq', 'primer_3_seq', 'primer_4_seq']
+const brands = ['Синтол', 'Диалат', 'Евроген', 'Биолабмикс', 'Биолабмикс NEST']
+const bufferName = ref('')
+const dntpName = ref('')
+const bufferLabel = ref('')
+const labelMismatch = computed(() => bufferLabel.value !== '' &&
+  bufferLabel.value !== String(setupForm.components[0].stock_conc) + '×')
+const canSave = computed(() => balanceOk.value && !labelMismatch.value)
+const bufferInfo = computed(() => [bufferName.value, labelMismatch.value ? '' : bufferLabel.value].filter(Boolean).join(' · '))
+const axis = ref('')
+const instrument = computed(() => thermocyclers.value.find(i => i.id === setupForm.instrument_id))
+const offerBooking = ref(false)
+const bookingId = ref(null)
+function bookingLink(section) {
+  const purpose = bookingId.value ? 'Бланк №' + bookingId.value : undefined
+  return { name: 'equipment', query: { section, book: '1', purpose } }
+}
+const download = ref(null)
+const historyWarning = ref('')
 
 const taForm = reactive({
-  forward: 'ATGCGTACGTAGCTAGCTAG',
-  reverse: 'CGTAGCTAGCTACGTACGTA',
-  polymerase: 'taq',
-  cycler_type: 'c1000'
+  forward: '',
+  reverse: ''
 })
 
 function makeComponents(mode = 2) {
   const list = [
-    { name: 'Буфер RED Евроген (x)', reagent_hint: '10x или 5x', unit_mode: 'x', stock_conc: 10, final_conc: 1 },
+    { name: 'Буфер (x)', reagent_hint: '10x или 5x', unit_mode: 'x', stock_conc: 10, final_conc: 1 },
     { name: 'MgCl2 (mM)', reagent_hint: '25 или 50 mM', unit_mode: 'mM', stock_conc: 25, final_conc: 2.5 },
-    { name: 'dNTPs Евроген (mM)', reagent_hint: '10 mM', unit_mode: 'mM', stock_conc: 10, final_conc: 0.4 },
+    { name: 'dNTPs (mM)', reagent_hint: '10 mM', unit_mode: 'mM', stock_conc: 10, final_conc: 0.4 },
     { name: 'Праймер_F (µM)', reagent_hint: '100 µM', unit_mode: 'uM', stock_conc: 100, final_conc: 0.5 },
     { name: mode === 3 ? 'Праймер_R1 (µM)' : 'Праймер_R (µM)', reagent_hint: '100 µM', unit_mode: 'uM', stock_conc: 100, final_conc: 0.5 }
   ]
@@ -421,11 +427,11 @@ const setupForm = reactive({
   dna_conc_ng_ul: 10,
   split_tubes: 3,
   extra_rxn: 3,
-  forward_primer_seq: 'Yr5STS-9 / Yr5STS-10 (Yr5)',
-  reverse_primer_seq: 'Xsdauw79_NF / Xsdauw79_NR',
-  primer_3_seq: 'Y15K1_F2 / uhw301R',
+  forward_primer_seq: '',
+  reverse_primer_seq: '',
+  primer_3_seq: '',
   primer_4_seq: '',
-  program_1: 'MAS454560_55_58_60',
+  program_1: '',
   program_2: '',
   program_notes: '',
   blocks_json: [
@@ -492,19 +498,19 @@ function formatNum(val, decimals = 2) {
 }
 
 function setPrimerMode(mode) {
+  if (primerMode.value === mode) return
+  selectedPresetKey.value = setupForm.protocol_preset = ''
   primerMode.value = mode
   setupForm.components = makeComponents(mode)
 }
 
-function selectCycler(name) {
-  selectedCyclerName.value = name
-  const found = thermocyclers.value.find(c => c.name.toLowerCase() === name.toLowerCase())
-  setupForm.instrument_id = found ? found.id : null
-}
-
 function applyPreset() {
   const p = presets.value.find(item => item.key === selectedPresetKey.value)
-  if (!p) return
+  if (!p) {
+    setupForm.protocol_preset = ''
+    return
+  }
+  bufferName.value = dntpName.value = bufferLabel.value = ''
   const mode = p.primers_count >= 3 ? 3 : 2
   primerMode.value = mode
   setupForm.protocol_preset = p.title
@@ -521,7 +527,7 @@ function applyPreset() {
   setupForm.components = comps
 }
 
-async function calcTaAndGradient() {
+async function showMeltingEstimate() {
   try {
     taResult.value = await postApi('/api/assays/calc-ta/', taForm)
   } catch (error) {
@@ -530,32 +536,39 @@ async function calcTaAndGradient() {
   }
 }
 
-function applyTaToBlank() {
-  if (taResult.value?.pair?.recommended_ta_c) {
-    annealingText.value = `${taResult.value.pair.recommended_ta_c} °C`
-  }
+function printBlank() {
+  bookingId.value = null
+  window.print()
+  offerBooking.value = true
 }
 
-function printBlank() {
-  window.print()
+async function afterRecord(id) {
+  bookingId.value = id
+  offerBooking.value = true
+  try {
+    await loadHistory(true)
+  } catch {
+    // Копия уже сохранена и доступна для скачивания в самой форме.
+    historyWarning.value = 'История не обновилась. Обновите страницу для проверки записи.'
+  }
 }
 
 function formPayload() {
   const firstPlate = setupForm.blocks_json.find(b => b.plate)?.plate || setupForm.forward_primer_seq || 'ПЦР'
-  const numericTa = parseFloat(String(annealingText.value).replace(',', '.'))
+  const components = setupForm.components.map(c => ({ ...c }))
+  components[0].reagent_hint = bufferInfo.value
+  components[2].reagent_hint = dntpName.value
   return {
-    ...setupForm,
-    title: firstPlate,
-    annealing_temp_c: Number.isFinite(numericTa) ? numericTa : null,
-    program_notes: [setupForm.program_notes, `Ta: ${annealingText.value}`, `Автор: ${authorSign.value}`]
-      .filter(Boolean)
-      .join(' | ')
+    ...setupForm, components, title: firstPlate,
+    document_id: documents.pcr?.id, actual_day: blankDate.value || undefined,
+    axis_label: axis.value, annealing_temp_c: annealingText.value === '' ? null : annealingText.value
   }
 }
 
 async function saveAssay(expense = null, formStock = null) {
-  if (saving.value || (expense?.worklog ?? null) !== expenseId.value || (formStock && receipt.value)) return
-  saveMessage.value = 'Сохраняем бланк ВНИИР...'
+  if (!canSave.value || saving.value || (expense?.worklog ?? null) !== expenseId.value || (formStock && receipt.value)) return
+  saveMessage.value = 'Сохраняем бланк ВИР...'
+  download.value = null
   const payload = formPayload()
   saving.value = true
   try {
@@ -563,7 +576,10 @@ async function saveAssay(expense = null, formStock = null) {
     if (expense) payload.expense = expense
     const data = await postApi('/api/assays/', payload)
     if (formStock) receipt.value = data.expense
-    saveMessage.value = `✅ Бланк сохранён в папке автора: media/${data.journal_file_path}`
+    saveMessage.value = 'Бланк сохранён в папке автора.'
+    download.value = data.download
+    bookingId.value = data.id
+    offerBooking.value = true
     if (data.expense) {
       expenseId.value = null
       saveMessage.value += data.expense.posted ? ' · Расход списан со склада.' : ' · Заявка ждёт подтверждения.'
@@ -582,6 +598,7 @@ async function saveAssay(expense = null, formStock = null) {
 
 async function loadHistory(silent = false) {
   const data = await fetchApi('/api/assays/?history=1', { silent })
+  historyWarning.value = ''
   assays.value = data.assays || []
 }
 
@@ -593,7 +610,8 @@ async function loadAll() {
     ])
     presets.value = pData.presets || []
     thermocyclers.value = pData.thermocyclers || []
-    selectCycler(selectedCyclerName.value)
+    today.value = blankDate.value = pData.today
+    authorSign.value = pData.author
   } catch (e) {
     console.warn(e)
   }
@@ -603,6 +621,45 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
+.mode-bar, .booking-offer { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:16px; }
+.mode-bar { justify-content:space-between; }
+.mode-bar h1 { margin:0; }
+.segmented { display:inline-flex; gap:4px; background:#e9f1f3; border-radius:12px; padding:4px; }
+.segmented button { border:0; background:transparent; color:#385064; padding:10px 18px; font-size:14px; border-radius:9px; font-weight:650; cursor:pointer; }
+.segmented button[aria-pressed=true] { background:#006f66; color:white; }
+.booking-offer { padding:14px; background:#d9f6ec; color:#09574f; border-radius:10px; }
+.booking-offer a { color:inherit; }
+.form-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr)); gap:12px; margin-bottom:10px; }
+.form-details label { display:grid; min-width:0; gap:6px; font-weight:600; font-size:13px; }
+.form-details input, .form-details select { min-width:0; color:inherit; background:white; padding:9px; border:1px solid #bfced9; border-radius:7px; }
+.form-details + small { color:#526478; }
+.check-heading { width:52px; font-size:12px; }
+.paper-check { display:inline-block; width:12px; height:12px; border:1.5px solid #111; vertical-align:middle; }
+.brand { display:block; font-size:12px; text-align:left; overflow-wrap:anywhere; }
+.paper-reference { overflow-wrap:anywhere; }
+.toolbar-group, .tb-select, .field-box { min-width:0; max-width:100%; }
+.note-on-paper { display:none; }
+.label-warning { color:#9b341c; background:#fff0dd; padding:10px; border-radius:8px; margin:4px 0; font-size:14px; }
+@media screen {
+  .inactive-tab { display:none; }
+  .vniir-sheet, .history-card { overflow-x:auto; }
+  .pcr-table, .blocks-table { min-width:700px; }
+  .pcr-table-wrap { margin-left:clamp(0px, 100% - 810px, 115px) !important; }
+  .sheet-header { flex-wrap:wrap; gap:10px; }
+}
+@media print {
+  .bottom-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+  .note-on-paper { display:block; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .field-lbl { width:88px !important; }
+  .pcr-table-wrap { margin-left:0 !important; }
+  .pcr-table { margin-inline:auto; table-layout:fixed; }
+  .pcr-table td, .pcr-table th { padding:2px !important; }
+  .vniir-sheet input { min-width:0; max-width:100%; }
+  .blocks-table { table-layout:fixed; width:100% !important; }
+  .sheet-header, .bottom-grid, .remarks-row, .author-row { break-inside:avoid; }
+  .cell-yellow { background:white !important; }
+  .brand { white-space:normal; }
+}
 .vniir-page {
   max-width: 1020px;
   margin: 0 auto;
@@ -719,7 +776,7 @@ onMounted(loadAll)
   text-align: center;
 }
 
-/* ==================== САМ БЛАНК ВНИИР (СТИЛЬ EXCEL / БУМАГА) ==================== */
+/* ==================== САМ БЛАНК ВИР (СТИЛЬ EXCEL / БУМАГА) ==================== */
 .vniir-sheet {
   background: #ffffff;
   color: #000000;
@@ -753,7 +810,7 @@ onMounted(loadAll)
   font-weight: 700;
 }
 .date-input {
-  width: 130px;
+  width: 155px;
   border: 1px solid #000 !important;
   padding: 3px 6px;
 }
@@ -959,10 +1016,11 @@ onMounted(loadAll)
   font-size: 13px;
 }
 
-/* Нижняя сетка: праймеры + амплификаторы */
+/* Праймеры и программы */
 .bottom-grid {
   display: grid;
-  grid-template-columns: 1.25fr 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 16px;
   gap: 28px;
   margin-bottom: 16px;
 }
@@ -981,36 +1039,6 @@ onMounted(loadAll)
   flex: 1;
 }
 
-.cycler-row {
-  display: flex;
-  align-items: center;
-  margin-bottom: 6px;
-  cursor: pointer;
-  user-select: none;
-}
-.cycler-prefix {
-  width: 115px;
-  font-weight: 700;
-  font-size: 13.5px;
-}
-.cycler-checkbox {
-  width: 34px;
-  height: 22px;
-  border: 2px solid #000000;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: 10px;
-  font-weight: 900;
-  font-size: 16px;
-  background: #ffffff;
-}
-.cycler-name {
-  font-weight: 700;
-  font-size: 14px;
-}
-
-/* Remarks и подпись */
 .remarks-row {
   display: flex;
   align-items: flex-start;
@@ -1055,7 +1083,7 @@ onMounted(loadAll)
   margin-top: 20px;
 }
 
-/* Стили печати (остаётся только чистый бланк ВНИИР на листе A4) */
+/* Стили печати (остаётся только чистый бланк ВИР на листе A4) */
 @media print {
   .no-print {
     display: none !important;

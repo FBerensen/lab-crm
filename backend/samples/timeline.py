@@ -6,7 +6,7 @@ from django.db.models import F, Q, Value
 from django.http import JsonResponse
 from django.utils import timezone
 
-from api.access import staff_api
+from .access import sample_api
 from lab.models import (
     Audit, NatCenterBatch, NatCenterStageEvent, Sample, SampleCustody, WorkLog, lead,
 )
@@ -44,10 +44,10 @@ def _work(item):
 
 
 def _changes(sample_id):
-    # В аудите есть и закрытые служебные записи. Здесь нужны только три
+    # В аудите есть и закрытые служебные записи. Здесь нужны только
     # известных вида изменений, сохранённых worklog.modules.expenses.record.
     actions = Q()
-    for action in ("Регистрация паспорта", "Привязка Наццентра", "Изменение проектов образца"):
+    for action in ("Регистрация паспорта", "Привязка Наццентра", "Изменение проектов образца", "Данные пробы"):
         prefix = json.dumps({"действие": action}, ensure_ascii=False)[:-1]
         actions |= Q(detail__startswith=prefix)
     return Audit.objects.filter(actions, entity=Sample._meta.label, object_id=str(sample_id)).select_related("actor")
@@ -62,7 +62,7 @@ def _change(item):
             "actor": item.actor.username, "message": detail.get("код", "")}
 
 
-@staff_api("GET")
+@sample_api("GET")
 def history(request, sample_id):
     if not Sample.objects.filter(pk=sample_id).exists():
         return JsonResponse({"error": "Паспорт не найден."}, status=404)

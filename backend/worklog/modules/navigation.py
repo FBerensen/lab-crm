@@ -8,7 +8,7 @@ GROUPS = (
     ('lab_natcenter', 'Наццентр (культуры, ДНК, аликвоты)', ('NatCenterBatch',)),
     ('lab_samples', 'Образцы и пробы', ('Sample', 'MaterialPassport', 'SourceBlock')),
     ('lab_dna', 'Выделение ДНК и методики', ('LaboratoryProtocol', 'LaboratoryProtocolRun', 'TaskMaterialPlan')),
-    ('lab_electrophoresis', 'Форезы (электрофорез)', ('ElectrophoresisGel',)),
+    ('lab_electrophoresis', 'Гель-электрофорез', ('ElectrophoresisGel',)),
     ('lab_stock', 'Склад и хранение', ('Lot', 'Movement', 'StoragePlace', 'StockAvailability')),
     ('lab_preparation', 'Приготовление растворов и буферов', (
         'BufferName', 'PreparationProtocol', 'PreparationCalculator',

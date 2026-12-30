@@ -1,11 +1,13 @@
 export const endpoint = '/api/equipment/'
 
-export function scheduleUrl({ section, day, instrument, page = 1 }) {
+export function scheduleUrl({ section, day, instrument, activity, page = 1, servicePage = 1 }) {
   const params = new URLSearchParams()
   if (section) params.set('section', section)
   if (day) params.set('day', day)
   if (instrument) params.set('instrument', instrument)
+  if (activity) params.set('activity', activity)
   if (page > 1) params.set('page', page)
+  if (servicePage > 1) params.set('service_page', servicePage)
   return endpoint + '?' + params
 }
 

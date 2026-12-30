@@ -1259,7 +1259,7 @@ _install_projects8a_models()
 from .source_blocks8v_models import SourceBlock, SourceBlockWell
 
 # LABCRM_ELECTROPHORESIS_MODELS
-from electrophoresis.models import ElectrophoresisGel, ElectrophoresisLane
+from electrophoresis.models import ElectrophoresisGel, ElectrophoresisLane, GelPhoto
 
 # LABCRM_LIMS_V4_MODELS
 from equipment.models import Instrument, InstrumentBooking

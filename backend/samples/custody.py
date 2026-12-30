@@ -7,7 +7,7 @@ from django.http import JsonResponse
 from django.urls import path
 from django.utils import timezone
 
-from api.access import staff_api
+from .access import sample_api
 from lab.models import Sample, StoragePlace, lead
 from lab.sample_projects8a import graph_lock
 from lab.worklog6 import record
@@ -146,7 +146,7 @@ def _save(user, sample_id, body):
     return JsonResponse({"revision": event.revision}, status=201)
 
 
-@staff_api("GET", "POST")
+@sample_api("GET", "POST")
 def custody(request, body=None, *, sample_id):
     if not 0 < sample_id < 2**63:
         return JsonResponse({"error": "Образец не найден."}, status=404)

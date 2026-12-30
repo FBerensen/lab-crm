@@ -25,4 +25,6 @@ test('Фильтры расписания отправляются вместе 
   assert.equal(scheduleUrl({ section: 'pcr', day: '', instrument: '' }), '/api/equipment/?section=pcr')
   assert.equal(scheduleUrl({ section: 'gels', day: '2030-06-30', instrument: '10', page: 2 }),
     '/api/equipment/?section=gels&day=2030-06-30&instrument=10&page=2')
+  assert.equal(scheduleUrl({ section: 'extraction', activity: 'rna' }), '/api/equipment/?section=extraction&activity=rna')
+  assert.equal(scheduleUrl({ section: 'other', servicePage: 3 }), '/api/equipment/?section=other&service_page=3')
 })

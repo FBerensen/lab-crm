@@ -1,4 +1,7 @@
 from decimal import Decimal
+from uuid import uuid4
+
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -52,8 +55,8 @@ class ElectrophoresisGel(Dated):
 
     class Meta:
         app_label = "lab"
-        verbose_name = "Гель-электрофорез (Форез)"
-        verbose_name_plural = "Форезы (гель-электрофорез)"
+        verbose_name = "Гель-электрофорез"
+        verbose_name_plural = "Гель-электрофорез"
         ordering = ["-actual_day", "-created_at"]
 
 
@@ -92,4 +95,31 @@ class ElectrophoresisLane(models.Model):
         ordering = ["lane_number"]
         constraints = [
             models.UniqueConstraint(fields=["gel", "lane_number"], name="unique_gel_lane_number")
+        ]
+
+
+def photo_path(instance, filename):
+    extension = "png" if instance.content_type == "image/png" else "jpg"
+    return f"gel-photos/{instance.gel_id}/{uuid4().hex}.{extension}"
+
+
+class GelPhoto(models.Model):
+    gel = models.ForeignKey(ElectrophoresisGel, on_delete=models.PROTECT, related_name="photos")
+    block = models.ForeignKey("lab.SourceBlock", on_delete=models.PROTECT, null=True, blank=True)
+    block_revision = models.PositiveBigIntegerField(null=True, blank=True)
+    block_name = models.CharField(max_length=160, blank=True)
+    file = models.FileField(upload_to=photo_path)
+    content_type = models.CharField(max_length=16)
+    size = models.PositiveIntegerField()
+    digest = models.CharField(max_length=64)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        app_label = "lab"
+        verbose_name = "Фотография геля"
+        verbose_name_plural = "Фотографии гелей"
+        ordering = ["-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["gel", "digest"], name="unique_gel_photo_digest"),
         ]

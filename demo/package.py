@@ -25,8 +25,11 @@ def runtime(directory, archive):
         subprocess.run([
             sys.executable, "-m", "pip", "install", "--target", packages,
             "--only-binary=:all:", "--no-compile", "--require-hashes",
-            "--platform", "win_amd64", "--python-version", "3.13", "-r", str(ROOT / "demo/requirements.txt"),
+            "--platform", "win_amd64", "--python-version", "3.13", "--implementation", "cp",
+            "--abi", "cp313", "-r", str(ROOT / "demo/requirements.txt"),
         ], check=True)
+        if not (Path(packages) / "PIL/_imaging.cp313-win_amd64.pyd").is_file():
+            raise RuntimeError("В сборке отсутствует Pillow для Python 3.13 под Windows x64.")
         # Утилиты pip содержат абсолютные пути машины сборки и в демоверсии не нужны.
         shutil.copytree(packages, directory / "packages", ignore=shutil.ignore_patterns("bin", "Scripts"))
 
