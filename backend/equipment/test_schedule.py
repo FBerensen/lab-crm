@@ -76,6 +76,22 @@ class ScheduleTests(TestCase):
         self.assertEqual([b["instrument_id"] for b in data["bookings"]], [device.pk])
         self.assertFalse(self.rows(section="extraction", day="2030-05-06"))
 
+    def test_week_returns_every_intersecting_booking_once(self):
+        self.book(minutes=30)  # До полуночи накануне.
+        first = self.book(offset=360, minutes=1800)
+        last = self.book(offset=7 * 1440)
+        self.book(offset=7 * 1440 + 60)
+        self.book(device=self.gel, offset=120)
+        with self.assertNumQueries(5):
+            result = self.client.get(self.url, {"day": "2030-05-07", "days": 7, "section": "pcr"}).json()
+        self.assertEqual((result["day"], result["days"]), ("2030-05-07", 7))
+        self.assertEqual([b["id"] for b in result["bookings"]], [first.pk, last.pk])
+        self.assertEqual([b["id"] for b in self.rows(day="2030-05-08", days=2)], [first.pk])
+        for args in [{"days": "7"}, {"days": "8", "day": "today"}, {"days": "0", "day": "today"},
+                     {"days": "1.5", "day": "tomorrow"}, {"days": "7", "day": "9998-12-29"}]:
+            with self.subTest(args=args):
+                self.assertEqual(self.client.get(self.url, args).status_code, 400)
+
     def test_filter_before_pagination_and_bounded_queries(self):
         # 101 более ранняя запись на другом приборе.
         InstrumentBooking.objects.bulk_create([

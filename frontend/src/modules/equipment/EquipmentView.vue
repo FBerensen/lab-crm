@@ -26,7 +26,13 @@
 
     <section class="card schedule" aria-labelledby="schedule-title" :aria-busy="loading">
       <div class="schedule-head">
-        <h2 id="schedule-title">Кто записался</h2>
+        <div class="view-picker">
+          <h2 id="schedule-title">Расписание</h2>
+          <div class="days" role="group" aria-label="Вид расписания">
+            <button type="button" :aria-pressed="weekly" @click="setView(true)">Неделя</button>
+            <button type="button" :aria-pressed="!weekly" @click="setView(false)">Список</button>
+          </div>
+        </div>
         <div class="schedule-actions">
           <label class="show-status">
             <input v-model="showStatus" type="checkbox" />
@@ -38,11 +44,16 @@
         </div>
       </div>
       <div v-if="data" class="filters">
-        <div class="days" role="group" aria-label="Период расписания">
+        <div v-if="weekly" class="week-nav" role="group" aria-label="Период расписания">
+          <button type="button" class="arrow" aria-label="На неделю назад" :disabled="loading" @click="moveWeek(-7)">‹</button>
+          <button type="button" :disabled="loading" @click="chooseDay('today')">Сегодня</button>
+          <button type="button" class="arrow" aria-label="На неделю вперёд" :disabled="loading" @click="moveWeek(7)">›</button>
+        </div>
+        <div v-else class="days" role="group" aria-label="Период расписания">
           <button v-for="[value, label] in periods" :key="value" type="button"
                   :aria-pressed="day === value" @click="chooseDay(value)">{{ label }}</button>
         </div>
-        <input aria-label="Дата расписания" title="Выбрать дату" type="date" :value="data.day || ''"
+        <input aria-label="Дата расписания" :title="weekly ? 'Первый день недели' : 'Выбрать дату'" type="date" :value="data.day || ''"
                :class="{ chosen: customDay }" @change="chooseDay($event.target.value)" />
         <select v-if="extraction" aria-label="Расписание по виду работы" :value="activity" @change="chooseActivity($event.target.value)">
           <option value="">Все виды работ</option>
@@ -57,12 +68,15 @@
       <p v-if="error" class="message error" role="alert">{{ error }}</p>
       <p v-else-if="loading && !refreshing" class="message" role="status">Загружаем расписание…</p>
       <template v-else-if="data">
-        <div v-if="!rows.length" class="empty">
+        <WeekGrid v-if="weekly && resources.length" :key="data.day + section" :first="data.day" :today="data.today"
+                  :resources="resources" :rows="rows" :extraction="extraction" :show-status="showStatus"
+                  @book="bookCell" />
+        <div v-else-if="!rows.length" class="empty">
           <UiIcon name="equipment" />
           <strong v-if="!extraction && !instruments.length">В разделе пока нет приборов</strong>
           <strong v-else>{{ day ? 'На этот день записей нет' : 'Текущих и предстоящих записей нет' }}</strong>
           <span v-if="instrument">Выбран прибор «{{ byId.get(Number(instrument))?.name }}»</span>
-          <button v-if="instrument || day || activity" class="link" type="button" @click="day = ''; chooseSection(section)">Сбросить фильтры</button>
+          <button v-if="instrument || day || activity" class="link" type="button" @click="day = weekly ? 'today' : ''; chooseSection(section)">Сбросить фильтры</button>
         </div>
         <table v-else aria-label="Записи сотрудников" class="agenda" :class="{ compact: !showStatus }">
           <thead>
@@ -157,11 +171,11 @@ import UiIcon from '../../components/UiIcon.vue'
 import { fetchApi, session } from '../../services/api'
 import BookingDialog from './BookingDialog.vue'
 import ServiceLog from './ServiceLog.vue'
-import { clock, dateText, dayOf, initials, instrumentTitle, period, scheduleUrl, state } from './schedule.js'
+import WeekGrid from './WeekGrid.vue'
+import { clock, dateText, dayOf, initials, instrumentTitle, nextStart, period, readRange, scheduleUrl, shiftDay, state, states } from './schedule.js'
 
 const icons = { pcr: 'assays', gels: 'electrophoresis', extraction: 'dna_extraction', other: 'equipment' }
 const periods = [['', 'Ближайшие'], ['today', 'Сегодня'], ['tomorrow', 'Завтра']]
-const states = { active: 'Идёт сейчас', planned: 'Предстоит', ended: 'Завершена' }
 const statusKey = 'labcrm.equipment.showStatus.' + session.value.username
 const showStatus = ref(false)
 try {
@@ -177,7 +191,8 @@ const extraction = computed(() => section.value === 'extraction')
 const activity = ref('')
 const servicePage = ref(1)
 const instrument = ref('')
-const day = ref('')
+const weekly = ref(true)
+const day = ref('today')
 const data = shallowRef(null)
 const draft = ref(null)
 const error = ref('')
@@ -194,6 +209,16 @@ const rows = computed(() => (data.value?.bookings || []).map(row => ({
   ...row, ...period(row), device: byId.value.get(row.instrument_id), state: state(row, data.value.now),
 })))
 const count = id => id === 'extraction' ? data.value.activities.length : devices.value.filter(i => i.section === id).length
+const resources = computed(() => {
+  if (extraction.value) {
+    const jobs = data.value.activities.filter(item => !activity.value || item.id === activity.value)
+    const legacy = new Set(rows.value.map(row => row.instrument_id).filter(Boolean))
+    return jobs.concat(instruments.value.filter(item => legacy.has(item.id))
+      .map(item => ({ ...item, locked: 'Архив прибора' })))
+  }
+  return instruments.value.filter(item => !instrument.value || item.id === Number(instrument.value))
+    .map(item => ({ ...item, locked: item.status === 'active' ? '' : item.status_label }))
+})
 
 let version = 0
 async function load(page = 1, background = false) {
@@ -202,10 +227,13 @@ async function load(page = 1, background = false) {
   refreshing.value = background
   error.value = ''
   try {
-    const next = await fetchApi(scheduleUrl({
+    const filters = {
       section: section.value, instrument: instrument.value, day: day.value, activity: activity.value, page,
       servicePage: servicePage.value,
-    }), { silent: true })
+    }
+    const next = weekly.value
+      ? await readRange(fetchApi, { ...filters, days: 7 })
+      : await fetchApi(scheduleUrl(filters), { silent: true })
     if (request !== version) return
     data.value = next
     if (next.service && session.value) {
@@ -229,9 +257,20 @@ function chooseSection(id) {
 }
 
 function chooseDay(value) {
-  day.value = value
+  day.value = value || (weekly.value ? 'today' : '')
   notice.value = ''
   load()
+}
+
+function moveWeek(delta) {
+  const date = shiftDay(data.value.day, delta)
+  if (date) chooseDay(date)
+}
+
+function setView(value) {
+  if (weekly.value === value) return
+  weekly.value = value
+  chooseDay(value ? day.value : day.value === 'today' ? '' : day.value)
 }
 
 function chooseInstrument(value) {
@@ -252,24 +291,31 @@ function chooseActivity(value) {
   document.getElementById('schedule-title')?.scrollIntoView({ block: 'nearest' })
 }
 
-function openForm(id, purpose = '') {
+function bookCell(id, date, entries) {
+  openForm(id, '', date, nextStart(date, data.value.now, entries))
+}
+
+function openForm(id, purpose = '', date, start) {
   draft.value = {
     ...(extraction.value
       ? { activity: id || activity.value || data.value.activities[0].id }
       : { instrument_id: id || selectedAvailable.value?.id || available.value[0].id }),
     purpose,
-    day: data.value.day || data.value.today,
+    day: date || data.value.day || data.value.today,
+    start,
     now: data.value.now,
   }
 }
 
 function created(booking) {
   draft.value = null
-  day.value = dayOf(booking.start_time)
-  instrument.value = booking.instrument_id ? String(booking.instrument_id) : ''
-  activity.value = booking.activity || ''
-  notice.value = 'Запись создана · ' + dateText(day.value) + ' · ' + period(booking).times
-  load()
+  const date = dayOf(booking.start_time)
+  if (!weekly.value || date < data.value.day || date > shiftDay(data.value.day, 6)) day.value = date
+  if (!weekly.value || instrument.value) instrument.value = booking.instrument_id ? String(booking.instrument_id) : ''
+  if (!weekly.value || activity.value) activity.value = booking.activity || ''
+  const slot = period(booking)
+  notice.value = 'Запись создана · ' + slot.dates + ' · ' + slot.times
+  load(1, weekly.value)
   document.getElementById('schedule-title')?.scrollIntoView({ block: 'nearest' })
 }
 

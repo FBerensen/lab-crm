@@ -19,19 +19,30 @@
         </label>
         <div class="times">
           <label>Начало<input v-model="form.start_time" type="datetime-local" required /></label>
-          <label>Окончание<input v-model="form.end_time" type="datetime-local" required /></label>
+          <label>Окончание<input v-model="form.end_time" type="datetime-local" required @input="changeEnd($event.target.value)" /></label>
+        </div>
+        <div class="duration" role="group" aria-labelledby="duration-title">
+          <strong id="duration-title">Длительность</strong>
+          <div class="choices">
+            <button type="button" v-for="[minutes, label] in presets" :key="minutes"
+                    :aria-pressed="duration === minutes" @click="setDuration(minutes)">{{ label }}</button>
+            <label class="custom">
+              <input aria-label="Длительность в минутах" type="number" min="1" step="1" inputmode="numeric"
+                     :value="duration" required @input="setDuration($event.target.valueAsNumber)" /> мин
+            </label>
+          </div>
         </div>
         <section v-if="day" class="reservations" aria-live="polite">
-          <strong><UiIcon name="equipment" /> Записи на {{ dateText(day) }}</strong>
+          <strong><UiIcon name="equipment" /> Записи на {{ dateText(day) }}<template v-if="span > 1"> – {{ dateText(shiftDay(day, span - 1)) }}</template></strong>
           <p v-if="problem" class="error">{{ problem }}</p>
           <p v-else-if="!schedule">Проверяем расписание…</p>
-          <p v-else-if="!schedule.total">На этот день записей нет.</p>
+          <p v-else-if="!schedule.total">На выбранные даты записей нет.</p>
           <template v-else>
             <div v-for="row in schedule.bookings" :key="row.id" class="busy" :class="{ overlaps: overlaps(row) }">
               <span>{{ interval(row) }}</span><b>{{ row.name }}</b>
             </div>
-            <p v-if="schedule.pages > 1">Показаны первые {{ schedule.bookings.length }} записей из {{ schedule.total }}. Полный список в расписании.</p>
           </template>
+          <p v-if="lengthInDays > 7">Показаны первые семь дней. При сохранении проверим весь период.</p>
         </section>
         <details v-if="form.activity" class="supplies">
           <summary>Наличие · {{ form.checklist.length }} из {{ supplies.length }} · необязательно</summary>
@@ -46,10 +57,11 @@
         </label>
       </fieldset>
       <p v-if="message" class="error" role="alert">{{ message }}</p>
-      <p v-else-if="conflict" class="error" role="alert">В это время уже записан сотрудник {{ conflict.name }}. Выберите другое время.</p>
+      <p v-else-if="invalidTime" class="error" role="alert">Окончание должно быть позже начала.</p>
+      <p v-else-if="conflict" class="error" role="alert">{{ conflict.mine ? 'Вы уже записаны' : 'В это время уже есть запись · ' + conflict.name }} ({{ interval(conflict) }}). Выберите другое время.</p>
       <footer>
         <button type="button" class="cancel" :disabled="saving" @click="dialog.close()">Отмена</button>
-        <button class="primary" type="submit" :disabled="saving || Boolean(conflict)">{{ saving ? 'Сохраняем…' : form.activity ? 'Записаться' : 'Забронировать' }}</button>
+        <button class="primary" type="submit" :disabled="!canSubmit">{{ saving ? 'Сохраняем…' : form.activity ? 'Записаться' : 'Забронировать' }}</button>
       </footer>
     </form>
   </dialog>
@@ -59,7 +71,7 @@
 import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import UiIcon from '../../components/UiIcon.vue'
 import { fetchApi, postApi } from '../../services/api'
-import { clock, dateText, dayOf, endpoint, instrumentTitle, plusHour, scheduleUrl, suggestedStart } from './schedule.js'
+import { clock, dateText, dayOf, endpoint, instrumentTitle, minutesBetween, plusMinutes, readRange, shiftDay, suggestedStart } from './schedule.js'
 
 const props = defineProps({ instruments: Array, initial: Object, timeZone: String, activities: Array, supplies: Array })
 const emit = defineEmits(['close', 'created', 'refresh'])
@@ -68,13 +80,29 @@ const schedule = shallowRef(null)
 const saving = ref(false)
 const message = ref('')
 const problem = ref('')
-const start = suggestedStart(props.initial.day, props.initial.now)
+const presets = [[30, '30 мин'], [60, '1 ч'], [90, '1 ч 30 мин'], [120, '2 ч'], [180, '3 ч']]
+const duration = ref(60)
+const start = props.initial.start || suggestedStart(props.initial.day, props.initial.now)
 const form = reactive({
   ...(props.initial.activity ? { activity: props.initial.activity, checklist: [] } : { instrument_id: props.initial.instrument_id }),
-  start_time: start, end_time: plusHour(start), purpose: props.initial.purpose,
+  start_time: start, end_time: plusMinutes(start, duration.value), purpose: props.initial.purpose,
 })
 const day = computed(() => dayOf(form.start_time))
+const invalidTime = computed(() => form.end_time && form.start_time && form.end_time <= form.start_time)
+const lengthInDays = computed(() => Math.max(1, Math.ceil(minutesBetween(day.value + 'T00:00', form.end_time) / 1440)))
+const span = computed(() => Math.min(7, lengthInDays.value))
 const conflict = computed(() => schedule.value?.bookings.find(overlaps))
+const canSubmit = computed(() => !saving.value && !conflict.value && !invalidTime.value &&
+  form.start_time && form.end_time && !!duration.value && !!(schedule.value || problem.value))
+
+function setDuration(minutes) {
+  duration.value = Number.isSafeInteger(minutes) && minutes > 0 ? minutes : ''
+  form.end_time = duration.value ? plusMinutes(form.start_time, minutes) : ''
+}
+function changeEnd(value) {
+  const minutes = minutesBetween(form.start_time, value)
+  duration.value = minutes > 0 ? minutes : ''
+}
 function overlaps(row) {
   if (form.activity && !row.mine) return false
   return form.start_time && form.end_time && form.end_time > form.start_time &&
@@ -84,8 +112,8 @@ function interval(row) {
   const format = time => (dayOf(time) === day.value ? '' : dateText(time) + ' ') + clock(time)
   return format(row.start_time) + ' – ' + format(row.end_time)
 }
-watch(() => form.start_time, (value, previous) => {
-  if (value && (form.end_time <= value || form.end_time === plusHour(previous))) form.end_time = plusHour(value)
+watch(() => form.start_time, value => {
+  if (value) setDuration(duration.value || 60)
 })
 watch(form, () => { message.value = '' })
 
@@ -96,16 +124,18 @@ async function checkDay() {
   problem.value = ''
   if (!day.value) return
   try {
-    const data = await fetchApi(scheduleUrl({ instrument: form.instrument_id, day: day.value, activity: form.activity }), { silent: true })
+    const data = await readRange(fetchApi, {
+      instrument: form.instrument_id, day: day.value, activity: form.activity, days: span.value,
+    })
     if (version === request) schedule.value = data
   } catch (e) {
     if (version === request) problem.value = e.message
   }
 }
-watch([day, () => form.instrument_id, () => form.activity], checkDay, { immediate: true })
+watch([day, span, () => form.instrument_id, () => form.activity], checkDay, { immediate: true })
 
 async function save() {
-  if (saving.value || conflict.value) return
+  if (!canSubmit.value) return
   message.value = ''
   saving.value = true
   try {
@@ -136,6 +166,13 @@ p { font-size: 14px; line-height: 1.45; }
 label { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 650; }
 input, select { font: inherit; font-weight: 400; color: #102537; background: white; width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid #bacbd4; border-radius: 8px; padding: 9px; height: 42px; }
 .times { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.duration { font-size:14px; }
+.choices { display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }
+.choices button { font:inherit; font-weight:600; color:#385566; background:white; border:1px solid #c5d5df; border-radius:9px; padding:0 11px; cursor:pointer; min-height:40px; }
+.choices button:hover { border-color:#088b79; }
+.choices button[aria-pressed=true] { color:white; background:#077267; border-color:#077267; }
+.custom { display:flex; align-items:center; gap:6px; color:#415b6e; margin-left:auto; }
+.custom input { width:82px; height:40px; padding:6px 8px; }
 .reservations { border-radius: 10px; padding: 14px; color: #325468; background: #f0f6f8; font-size: 14px; max-height: 180px; overflow: auto; }
 .reservations strong { display: flex; gap: 7px; align-items: center; color: #114f4b; }
 .reservations p { margin: 9px 0 0; }
@@ -149,6 +186,10 @@ input, select { font: inherit; font-weight: 400; color: #102537; background: whi
 footer { justify-content: end; margin-top: 21px; }
 @media (max-width:570px) {
   dialog { padding: 15px; }
+  .choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .choices button { padding:0 3px; font-size:13px; }
+  .custom { gap:3px; font-size:12px; margin:0; }
+  .custom input { width:100%; min-width:0; padding:4px; }
   .times { grid-template-columns: minmax(0,1fr); }
   footer { flex-wrap: wrap; }
   footer button { flex: 1; font-size: 14px; }

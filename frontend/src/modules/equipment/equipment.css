@@ -32,6 +32,11 @@ button:disabled { opacity: .58; cursor: default; }
 .sections-nav [aria-pressed=true] span { background: #ffffff21; }
 .schedule { padding: 0; }
 .schedule-head { padding: 19px 21px 14px; }
+.view-picker, .week-nav { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.week-nav { gap:5px; }
+.week-nav button { height:41px; padding:0 12px; border:1px solid #cbd9e3; border-radius:9px; font-size:14px; font-weight:600; color:#244458; }
+.week-nav button:hover { color:var(--green); background:#e9f8f4; }
+.week-nav .arrow { min-width:40px; font-size:24px; font-weight:400; line-height:1; padding-bottom:3px; }
 .schedule-actions, .show-status { display: flex; align-items: center; gap: 7px; }
 .schedule-actions { gap: 20px; flex-wrap: wrap; }
 .show-status { color: #355468; font-size: 14px; font-weight: 550; cursor: pointer; min-height: 32px; }
@@ -134,6 +139,11 @@ footer small { margin: 0; }
   .sections-nav button span { font-size: 12px; padding: 3px 6px; }
   .filters { margin: 0 14px 14px; gap: 8px; }
   .filters input, .filters select, .days { width: 100%; }
+  .view-picker { width:100%; justify-content:space-between; }
+  .view-picker .days { width:150px; }
+  .week-nav + input { flex:1 1 124px; padding:0 6px; }
+  .week-nav button { padding-inline:7px; }
+  .week-nav .arrow { min-width:33px; }
   .days button { padding: 0 5px; }
   .agenda tr { padding: 14px; }
   .devices article { display: flex; align-items: start; flex-direction: column; }

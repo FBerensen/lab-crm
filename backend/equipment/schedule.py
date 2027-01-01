@@ -93,6 +93,11 @@ def schedule(request):
     now = localtime(current_time())
     today = now.date()
     day = params.get("day")
+    # Диапазон ограничен неделей. Без day сохраняем режим ближайших броней.
+    span = params.get("days", "1")
+    if span not in ("1", "2", "3", "4", "5", "6", "7") or ("days" in params and not day):
+        return JsonResponse({"error": "Выберите дату и период от 1 до 7 дней."}, status=400)
+    days = int(span)
     rows = InstrumentBooking.objects.all()
     if day:
         try:
@@ -104,8 +109,8 @@ def schedule(request):
                     raise ValueError
             # Включаем переход через полночь. Окончание ровно в 00:00 относится к предыдущим суткам.
             start = make_aware(datetime.combine(selected, time.min))
-            stop = start + timedelta(days=1)
-            if selected.year in (1, 9999):
+            stop = start + timedelta(days=days)
+            if selected.year == 1 or stop.year == 9999:
                 raise ValueError
         except (ValueError, OverflowError):
             return JsonResponse({"error": "Укажите дату в формате ГГГГ-ММ-ДД."}, status=400)
@@ -139,7 +144,7 @@ def schedule(request):
     page = params.get("page", "1")
     if not page.isascii() or not page.isdecimal() or len(page) > 9 or int(page) < 1:
         return JsonResponse({"error": "Проверьте номер страницы."}, status=400)
-    pager = Paginator(rows, 20 if section else 100)
+    pager = Paginator(rows, 20 if section and days == 1 else 100)
     current = pager.get_page(page)
     service_page = params.get("service_page", "1")
     if not service_page.isascii() or not service_page.isdecimal() or len(service_page) > 9 or int(service_page) < 1:
@@ -173,5 +178,5 @@ def schedule(request):
         ],
         "page": current.number, "pages": pager.num_pages, "total": pager.count,
         "time_zone": get_current_timezone_name(), "now": now.isoformat(),
-        "day": selected, "today": today, "tomorrow": today + timedelta(days=1),
+        "day": selected, "days": days, "today": today, "tomorrow": today + timedelta(days=1),
     })
