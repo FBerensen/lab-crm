@@ -3,7 +3,7 @@
     <span><i class="swatch own"></i>Мои записи</span>
     <span><i class="swatch"></i>Записи коллег</span>
     <span v-if="resources.some(item => item.locked)"><i class="swatch locked"></i>Запись закрыта</span>
-    <span class="hint">Нажмите на ячейку, чтобы выбрать время и длительность.</span>
+    <span class="hint">Нажмите на ячейку и введите время начала и окончания.</span>
   </div>
   <div class="viewport" tabindex="0" role="region" aria-label="Расписание на семь дней">
     <table aria-label="Расписание на неделю">

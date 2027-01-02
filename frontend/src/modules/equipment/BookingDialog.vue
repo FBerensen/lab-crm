@@ -17,18 +17,37 @@
             <option v-for="i in instruments" :key="i.id" :value="i.id">{{ instrumentTitle(i) }} · {{ i.room }}</option>
           </select>
         </label>
-        <div class="times">
-          <label>Начало<input v-model="form.start_time" type="datetime-local" required /></label>
-          <label>Окончание<input v-model="form.end_time" type="datetime-local" required @input="changeEnd($event.target.value)" /></label>
+        <div class="manual">
+          <div class="time-fields">
+            <label>Дата<input v-model="day" type="date" min="0001-01-01" max="9998-12-31" required /></label>
+            <label>Начало
+              <input v-model="from" type="text" inputmode="numeric" placeholder="ЧЧ:ММ" maxlength="5" required
+                     autocomplete="off" aria-describedby="clock-tip" :aria-invalid="!!from && !parseClock(from)"
+                     @focus="$event.target.select()" @blur="from = parseClock(from) || from" />
+            </label>
+            <label>Окончание
+              <input :value="until" type="text" inputmode="numeric" placeholder="ЧЧ:ММ" maxlength="5" required
+                     autocomplete="off" aria-describedby="clock-tip" :aria-invalid="!!until && !parseClock(until)"
+                     @focus="$event.target.select()" @input="setEnd($event.target.value)" @blur="until = parseClock(until) || until" />
+            </label>
+          </div>
+          <p id="clock-tip">Введите время вручную, например 9, 09:15 или 0915.</p>
+          <label class="overnight">
+            <input type="checkbox" :checked="endDate !== null" @change="chooseEndDate($event.target.checked ? shiftDay(day, 1) : null)" />
+            Окончание в другой день
+          </label>
+          <label v-if="endDate !== null">Дата окончания
+            <input :value="endDate" type="date" :min="shiftDay(day, 1)" max="9998-12-31" required @input="chooseEndDate($event.target.value)" />
+          </label>
         </div>
         <div class="duration" role="group" aria-labelledby="duration-title">
           <strong id="duration-title">Длительность</strong>
           <div class="choices">
             <button type="button" v-for="[minutes, label] in presets" :key="minutes"
-                    :aria-pressed="duration === minutes" @click="setDuration(minutes)">{{ label }}</button>
+                    :disabled="!startTime" :aria-pressed="duration === minutes" @click="setDuration(minutes)">{{ label }}</button>
             <label class="custom">
               <input aria-label="Длительность в минутах" type="number" min="1" step="1" inputmode="numeric"
-                     :value="duration" required @input="setDuration($event.target.valueAsNumber)" /> мин
+                     :disabled="!startTime" :value="duration" required @input="setDuration($event.target.valueAsNumber)" /> мин
             </label>
           </div>
         </div>
@@ -57,7 +76,8 @@
         </label>
       </fieldset>
       <p v-if="message" class="error" role="alert">{{ message }}</p>
-      <p v-else-if="invalidTime" class="error" role="alert">Окончание должно быть позже начала.</p>
+      <p v-else-if="(from && !parseClock(from)) || (until && !parseClock(until))" class="error" role="alert">Укажите время от 00:00 до 23:59.</p>
+      <p v-else-if="invalidTime" class="error" role="alert">Окончание должно быть позже начала. Для ночной записи выберите другую дату окончания.</p>
       <p v-else-if="conflict" class="error" role="alert">{{ conflict.mine ? 'Вы уже записаны' : 'В это время уже есть запись · ' + conflict.name }} ({{ interval(conflict) }}). Выберите другое время.</p>
       <footer>
         <button type="button" class="cancel" :disabled="saving" @click="dialog.close()">Отмена</button>
@@ -71,7 +91,8 @@
 import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import UiIcon from '../../components/UiIcon.vue'
 import { fetchApi, postApi } from '../../services/api'
-import { clock, dateText, dayOf, endpoint, instrumentTitle, minutesBetween, plusMinutes, readRange, shiftDay, suggestedStart } from './schedule.js'
+import { clock, dateText, dayOf, endpoint, instrumentTitle, minutesBetween, readRange, shiftDay, suggestedStart } from './schedule.js'
+import { parseClock, useBookingTime } from './bookingTime.js'
 
 const props = defineProps({ instruments: Array, initial: Object, timeZone: String, activities: Array, supplies: Array })
 const emit = defineEmits(['close', 'created', 'refresh'])
@@ -81,13 +102,12 @@ const saving = ref(false)
 const message = ref('')
 const problem = ref('')
 const presets = [[30, '30 мин'], [60, '1 ч'], [90, '1 ч 30 мин'], [120, '2 ч'], [180, '3 ч']]
-const duration = ref(60)
 const start = props.initial.start || suggestedStart(props.initial.day, props.initial.now)
+const { day, from, until, endDate, startTime, endTime, duration, setDuration, setEnd, chooseEndDate } = useBookingTime(start)
 const form = reactive({
   ...(props.initial.activity ? { activity: props.initial.activity, checklist: [] } : { instrument_id: props.initial.instrument_id }),
-  start_time: start, end_time: plusMinutes(start, duration.value), purpose: props.initial.purpose,
+  start_time: startTime, end_time: endTime, purpose: props.initial.purpose,
 })
-const day = computed(() => dayOf(form.start_time))
 const invalidTime = computed(() => form.end_time && form.start_time && form.end_time <= form.start_time)
 const lengthInDays = computed(() => Math.max(1, Math.ceil(minutesBetween(day.value + 'T00:00', form.end_time) / 1440)))
 const span = computed(() => Math.min(7, lengthInDays.value))
@@ -95,14 +115,6 @@ const conflict = computed(() => schedule.value?.bookings.find(overlaps))
 const canSubmit = computed(() => !saving.value && !conflict.value && !invalidTime.value &&
   form.start_time && form.end_time && !!duration.value && !!(schedule.value || problem.value))
 
-function setDuration(minutes) {
-  duration.value = Number.isSafeInteger(minutes) && minutes > 0 ? minutes : ''
-  form.end_time = duration.value ? plusMinutes(form.start_time, minutes) : ''
-}
-function changeEnd(value) {
-  const minutes = minutesBetween(form.start_time, value)
-  duration.value = minutes > 0 ? minutes : ''
-}
 function overlaps(row) {
   if (form.activity && !row.mine) return false
   return form.start_time && form.end_time && form.end_time > form.start_time &&
@@ -112,9 +124,6 @@ function interval(row) {
   const format = time => (dayOf(time) === day.value ? '' : dateText(time) + ' ') + clock(time)
   return format(row.start_time) + ' – ' + format(row.end_time)
 }
-watch(() => form.start_time, value => {
-  if (value) setDuration(duration.value || 60)
-})
 watch(form, () => { message.value = '' })
 
 let version = 0
@@ -166,6 +175,13 @@ p { font-size: 14px; line-height: 1.45; }
 label { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 650; }
 input, select { font: inherit; font-weight: 400; color: #102537; background: white; width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid #bacbd4; border-radius: 8px; padding: 9px; height: 42px; }
 .times { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.manual { display: grid; gap: 9px; }
+.time-fields { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 10px; }
+.time-fields input[type=text] { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.time-fields input[aria-invalid=true] { border-color: #b1324f; }
+#clock-tip { font-size: 13px; color: #536978; margin: 0; }
+.overnight { display: flex; align-items: center; width: fit-content; color: #345564; cursor: pointer; font-weight: 500; }
+.overnight input { height: 17px; width: 17px; accent-color: #077267; margin: 0; }
 .duration { font-size:14px; }
 .choices { display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }
 .choices button { font:inherit; font-weight:600; color:#385566; background:white; border:1px solid #c5d5df; border-radius:9px; padding:0 11px; cursor:pointer; min-height:40px; }
@@ -191,6 +207,8 @@ footer { justify-content: end; margin-top: 21px; }
   .custom { gap:3px; font-size:12px; margin:0; }
   .custom input { width:100%; min-width:0; padding:4px; }
   .times { grid-template-columns: minmax(0,1fr); }
+  .time-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .time-fields label:first-child { grid-column: 1 / -1; }
   footer { flex-wrap: wrap; }
   footer button { flex: 1; font-size: 14px; }
 }

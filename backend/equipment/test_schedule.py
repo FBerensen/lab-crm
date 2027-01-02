@@ -1,8 +1,12 @@
 """Общее расписание сотрудников и выбор суток по местному времени."""
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils.timezone import localdate
@@ -91,6 +95,39 @@ class ScheduleTests(TestCase):
                      {"days": "1.5", "day": "tomorrow"}, {"days": "7", "day": "9998-12-29"}]:
             with self.subTest(args=args):
                 self.assertEqual(self.client.get(self.url, args).status_code, 400)
+
+    def test_four_gel_chambers_have_independent_calendars(self):
+        response = self.client.get(self.url, {"section": "gels", "day": "2030-05-06"})
+        gels = [i for i in response.json()["instruments"] if i["section"] == "gels" and i["id"] != self.gel.pk]
+        self.assertEqual([i["name"] for i in gels], [
+            "Bio-Rad №1", "Bio-Rad №2", "Thermo Fisher №1", "Thermo Fisher №2",
+        ])
+        for item in gels:
+            data = dict(instrument_id=item["id"], start_time="2030-05-06T09:17",
+                        end_time="2030-05-06T10:43", purpose="Проверка расписания")
+            self.assertEqual(self.client.post(self.url, data, content_type="application/json").status_code, 201)
+        self.assertEqual(self.client.post(self.url, data, content_type="application/json").status_code, 400)
+        rows = self.rows(section="gels", day="2030-05-06")
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(b["start_time"][11:16] == "09:17" and b["end_time"][11:16] == "10:43" for b in rows))
+
+    def test_gel_upgrade_preserves_bookings_and_custom_devices(self):
+        upgrade = import_module("lab.migrations.0048_gel_chambers").add_chambers
+        old = Instrument.objects.get(code="GEL-1")
+        booking = self.book(old)
+        Instrument.objects.filter(pk=old.pk).update(
+            name="Камера горизонтального фореза №1", status="maintenance", room="К-61",
+        )
+        Instrument.objects.filter(code="GEL-2").update(name="Своя камера")
+        for _ in range(2):
+            upgrade(apps, SimpleNamespace(connection=connection))
+        booking.refresh_from_db()
+        self.assertEqual(booking.instrument_id, old.pk)
+        self.assertEqual(booking.instrument.name, "Bio-Rad №1")
+        self.assertEqual(booking.instrument.room, "К-61")
+        self.assertEqual(booking.instrument.status, "maintenance")
+        self.assertEqual(Instrument.objects.get(code="GEL-2").name, "Своя камера")
+        self.assertEqual(Instrument.objects.filter(name="Bio-Rad №2").count(), 1)
 
     def test_filter_before_pagination_and_bounded_queries(self):
         # 101 более ранняя запись на другом приборе.
